@@ -1,0 +1,95 @@
+"""
+    Cutting the CT crops around each lesion and saving them, so every lesion is cut only once.
+    The CT is stored in HU which is later normalised and turned into network input when a crop is taken.
+"""
+
+import hashlib
+import json
+
+import numpy as np
+from scipy import ndimage
+from tqdm.auto import tqdm
+
+from ..configuration import CROPS_DIR, CSV_OFFSET, FU_STORED, INPUT_SIZE, VOXEL_MM, CropKey
+from ..helpers import get_ct_scan_path, load_NIfTI_volume
+
+def crop_cache_dir(landmark_settings):
+    """
+        Cache folder for the crops. The crops depend on the start point (landmark settings) and the crop geometry, so
+        every combination gets its own folder: runs with the same settings reuse the crops, changed settings never
+        reuse old ones.
+    """
+    settings = {"landmark_registration": landmark_settings, "voxel_mm": VOXEL_MM, "input_size": INPUT_SIZE,
+                "fu_stored": FU_STORED, "csv_offset": CSV_OFFSET}
+    key = hashlib.sha1(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:10]
+    folder = CROPS_DIR / key
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "settings.json").write_text(json.dumps(settings, indent=2))
+    return folder
+
+def resample_crop(volume, center, spacing, size, order, fill):
+    """Cut the crop """
+    offsets_mm = (np.arange(size) - (size - 1) / 2) * VOXEL_MM
+    grid = np.meshgrid(*[center[a] + offsets_mm / spacing[a] for a in range(3)], indexing="ij")
+    return ndimage.map_coordinates(volume, grid, order=order, mode="constant", cval=fill, output=np.float32)
+
+def ct_crop_hu(path, center, size):
+    """CT crop in HU (int16), outside the scan is air)"""
+    raw, slope, inter, spacing = load_NIfTI_volume(path)
+
+    air = (-1024 - inter) / slope 
+    crop = resample_crop(raw, center, spacing, size, order=1, fill=air)
+    crop_hu = crop * slope + inter
+    crop_hu = np.clip(np.rint(crop_hu), -1024, 3071).astype(np.int16)
+
+    whole_scan_hu = raw[::4, ::4, ::2].astype(np.float32) * slope + inter
+    scan_stats = np.array([whole_scan_hu.mean(), whole_scan_hu.std()], dtype=np.float32)
+    return crop_hu, spacing, scan_stats
+
+def label_crop(path, center, size):
+    """Label crop (nearest neighbour, outside the scan = 0)."""
+    raw, _, _, spacing = load_NIfTI_volume(path)
+    return resample_crop(raw, center, spacing, size, order=0, fill=0).astype(np.int16)
+
+def cache_lesion(row, cache_dir):
+    """Cut and save the crops of one lesion (a row of the lesion table), unless the file already exists."""
+    path = cache_dir / f"{row.pid}_{row.lesion_id:03d}.npz"
+    if path.exists():
+        return path
+    
+    bl_scan = get_ct_scan_path(row.pid, "BL", row.img_bl)
+    bl_mask = get_ct_scan_path(row.pid, "BL", row.img_bl, "mask")
+    fu_scan = get_ct_scan_path(row.pid, "FU", row.img_fu)
+    fu_mask = get_ct_scan_path(row.pid, "FU", row.img_fu, "mask")
+
+    # Baseline centered on the lesion
+    bl_ct, _, bl_stats = ct_crop_hu(bl_scan, row.bl, INPUT_SIZE)
+    bl_labels = label_crop(bl_mask, row.bl, INPUT_SIZE)
+
+    # Follow-up centered on the lesion
+    fu_ct, fu_spacing, fu_stats = ct_crop_hu(fu_scan, row.start, FU_STORED)
+    fu_labels = label_crop(fu_mask, row.start, FU_STORED)
+
+    # The true follow-up center
+    offset_mm = (row.fu - row.start) * fu_spacing
+    target = (FU_STORED - 1) / 2 + offset_mm / VOXEL_MM
+
+    np.savez_compressed(path, **{
+        CropKey.BL_CT.value: bl_ct,
+        CropKey.BL_MASK.value: (bl_labels == row.lesion_id).astype(np.uint8),     # only this lesion
+        CropKey.BL_STATS.value: bl_stats,
+        CropKey.FU_CT.value: fu_ct,
+        CropKey.FU_LAB.value: fu_labels,                                          # all lesions
+        CropKey.FU_STATS.value: fu_stats,
+        CropKey.TARGET.value: target.astype(np.float32),
+    })
+    return path
+
+def cache_lesions(table, cache_dir, desc="crops"):
+    """cache_lesion() for every row; adds the columns 'file' (npz path) and 'target' to `table`."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    files = [cache_lesion(row, cache_dir) for row in tqdm(table.itertuples(), total=len(table), desc=desc)]
+
+    table["file"] = files
+    table["target"] = [np.load(file)[CropKey.TARGET] for file in files]
+    load_NIfTI_volume.cache_clear()          # free the full CT volumes kept in memory while cutting crops

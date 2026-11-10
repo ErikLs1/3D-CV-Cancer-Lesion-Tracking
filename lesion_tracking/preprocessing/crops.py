@@ -6,6 +6,7 @@
 import hashlib
 import json
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from types import SimpleNamespace
 
 import numpy as np
@@ -127,8 +128,14 @@ def cache_lesions(table, cache_dir, desc="crops", workers=1):
         else:
             with ProcessPoolExecutor(max_workers=workers) as pool:
                 running = [pool.submit(cache_patient, patient_rows, cache_dir) for patient_rows in todo.values()]
-                for done in as_completed(running):
-                    bar.update(done.result())        # re-raises a worker's error here
+                try:
+                    for done in as_completed(running):
+                        bar.update(done.result())        # re-raises a worker's error here
+                except BrokenProcessPool:
+                    raise RuntimeError(
+                        f"A crop worker was killed, most likely out of memory (each worker needs about 2-4 GB). "
+                        f"Run again with fewer workers (now {workers}). Crops that were already saved are kept."
+                    ) from None
 
     files = [crop_path(row, cache_dir) for row in rows]
     table["file"] = files

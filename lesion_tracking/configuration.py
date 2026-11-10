@@ -12,7 +12,7 @@ TARGETS_DIR = PROJECT / "targetsTr"
 SPLIT_FILE = PROJECT / "data_split.json"
 TS_DIR = PROJECT / "totalseg" 
 RUNS_DIR = PROJECT / "runs" 
-CROPS_DIR = PROJECT / "cache_crops" 
+CROPS_DIR = PROJECT / "crops"
 
 # Crop Geometry
 VOXEL_MM = 1.0
@@ -34,16 +34,21 @@ CELL_MM = INPUT_SIZE / OUT_SIZE * VOXEL_MM
 
 # Helps to understand where the lesion should be in the follow-up
 LANDMARK_REGISTRATION = {
-    "min_volume_ml": 1.0,
-    "edge_voxels": 2,
-    "max_volume_change": 0.4,
-    "outlier_mm": 15,
-    "local_sigma_mm": 80,
-    "min_landmarks": 8,
-    # Organ-specific start point
-    "start_method": "host_organ",         # "body": one transform from all landmarks | "host_organ": move with own organ
-    "host_radius_mm": 5,            # how far around the lesion centre we look for the organ it sits in
-    # Organs a lesion may follow
+    # Which organs count as landmarks
+    "min_volume_ml": 1.0,          # Organ must be at least this big
+    "edge_voxels": 2,              # Organ must be at least this far from the scan border
+    "max_volume_change": 0.4,      # Organ volume may change at most 40% between the scans
+    
+    # Fitting the movement of all landmarks
+    "outlier_mm": 15,              # landmarks missing the fit by more than this are droped
+    "local_sigma_mm": 80,          # Organs near the lesion count more
+    "min_landmarks": 8,            # fewer landmarks -> fit only a shift, not shift + rotation + scaling
+    
+    # Moving with the organ the lesion sits in
+    "start_method": "host_organ",  # Move as much as the own organ
+    "host_radius_mm": 5,           # how far around the lesion centre we look for the organ it sits in
+    
+    # Organs a lesion may move with (TotalSegmentator labels)
     "host_organs": [
         1,                          # spleen
         2, 3,                       # kidney right, left
@@ -54,21 +59,32 @@ LANDMARK_REGISTRATION = {
     ],
 }
 
-# Refinment of the start point
+# Refinment of the start point. Line up the CT around the lesion between the two scans
 LOCAL_REGISTRATION = {
-    "only_host_organ": False,       # True = only lesions that followed their organ (liver, lung, ...)
+    # Which lessions are refined
+    "only_host_organ": False,       # False = all lesions | True = only lesions that moved with their own organ
     "skip_organs": [10, 11, 12, 13, 14],   # lesions in these organs keep the old start point since the precision was already good without regsitration
+    
+    # The search
     "transform": "rigid",           # Looks for shift + rotation
     "step_mm": 2.0,                 # sample spacing of the boxes
     "fixed_mm": 80,                 # baseline box around the lesion
     "moving_mm": 128,               # follow-up box around the start point (larger: the lesion may be up to ~24 mm off)
-    "hu_range": [-300, 300],        # HU clipped to this: bone and air do not dominate the match
+    "hu_range": [-300, 300],        # Compare only soft tissues
+
+    # Which voxels are compared
     "lesion_margin_mm": 6,          # lesions + this margin are left out of the match (they change between scans)
     "organ_margin_mm": 10,          # in an organ: use the organ + this margin only
     "min_mask_voxels": 500,         # fewer usable voxels -> keep the old start point
+    
+    # Safety checks
     "sampling": 0.3,                # share of mask voxels used per optimiser step (speed)
     "max_correction_mm": 25,        # larger corrections are not trusted -> keep the old start point
 }
+
+# Everything the start points are made with. The crop folder name is a hash of this, so changing any setting above
+# creates a new folder with new crops.
+START_SETTINGS = {**LANDMARK_REGISTRATION, "local": LOCAL_REGISTRATION}
 
 # Patients that are left our since according to paper they are corrupted. 
 # Source: https://autopet-iv.grand-challenge.org/dataset/ (checked 2026-11-02)

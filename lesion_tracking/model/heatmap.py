@@ -51,22 +51,45 @@ class HeatmapHead(nn.Module):
         return self.refine(torch.cat([fused, distance], dim=1))[:, 0]     # (B, 48, 48, 48) logits
 
 # Loss
-def target_distribution(target, sigma_mm):
-    """Gaussian around the true centre on the heatmap grid, summing to 1. target: (B, 3) in 1 mm voxels."""
+def lesion_cells(fu_mask):
+    """(B, 96, 96, 96) 0/1 mask of the lesion -> (B, 48^3): the share of every 2 mm heatmap cell inside the lesion."""
+    return F.avg_pool3d(fu_mask[:, None].float(), 2).flatten(1)
+
+def target_distribution(target, sigma_mm, fu_mask=None, mask_weight=0.0):
+    """
+        Gaussian around the true centre on the heatmap grid, summing to 1. target: (B, 3) in 1 mm voxels.
+
+        mask_weight > 0: the Gaussian is multiplied by the follow-up lesion mask, so the target puts (almost) no
+        probability on cells outside the lesion. The model then learns "the peak must lie INSIDE the lesion",
+        which is what the hit rate measures. A plain Gaussian also rewards points just beside a small lesion.
+          0   -> plain Gaussian (old behaviour)
+          1   -> Gaussian x mask: zero target outside the lesion
+          0.5 -> cells outside the lesion keep half of their Gaussian value
+        A lesion too small to cover any cell keeps the plain Gaussian.
+    """
     t = to_cells(target)[:, None, None, None, :]
     sigma = sigma_mm / CELL_MM
     gauss = torch.exp(-((cell_grid(target.device)[None] - t) ** 2).sum(-1) / (2 * sigma ** 2)).flatten(1)
+
+    if fu_mask is not None and mask_weight > 0:
+        inside = lesion_cells(fu_mask.to(gauss.device))
+        weighted = gauss * ((1 - mask_weight) + mask_weight * inside)
+        covered = weighted.sum(1, keepdim=True) > 1e-6        # False: lesion does not cover the Gaussian at all
+        gauss = torch.where(covered, weighted, gauss)
+
     return gauss / gauss.sum(1, keepdim=True)
- 
-def heatmap_loss(logits, target, sigma_mm):
-    """Cross-entropy between softmax(heatmap) and the Gaussian around the true centre -> one value per lesion."""
+
+def heatmap_loss(logits, target, sigma_mm, fu_mask=None, mask_weight=0.0):
+    """Cross-entropy between softmax(heatmap) and the target distribution -> one value per lesion."""
     target = target.to(logits.device)
-    return -(target_distribution(target, sigma_mm) * F.log_softmax(logits.flatten(1), 1)).sum(1)
+    p = target_distribution(target, sigma_mm, fu_mask, mask_weight)
+    return -(p * F.log_softmax(logits.flatten(1), 1)).sum(1)
 
 # Prediction
-def predict_points(logits):
+def predict_points(logits, refine_cells=REFINE_CELLS):
     """
-        Heatmap peak, refined by the weighted mean of its 7x7x7 neighbourhood -> (B, 3) in 1 mm voxels.
+        Heatmap peak, refined by the weighted mean of its neighbourhood -> (B, 3) in 1 mm voxels.
+        refine_cells: cells on each side of the peak (3 -> 7x7x7 cells, about +-6 mm; 0 -> the peak cell only).
         (Refining below the 2 mm cell size; the full-map mean would be pulled towards other bright spots.)
     """
     prob = F.softmax(logits.detach().flatten(1), 1).view_as(logits)
@@ -74,8 +97,8 @@ def predict_points(logits):
     points = []
     for heat in prob:
         peak = np.unravel_index(int(heat.argmax()), heat.shape)
-        lo = [max(x - REFINE_CELLS, 0) for x in peak]
-        hi = [min(x + REFINE_CELLS + 1, OUT_SIZE) for x in peak]
+        lo = [max(x - refine_cells, 0) for x in peak]
+        hi = [min(x + refine_cells + 1, OUT_SIZE) for x in peak]
         p = heat[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]]
         g = grid[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]]
         points.append(to_voxels((p[..., None] * g).sum((0, 1, 2)) / p.sum()).cpu().numpy())

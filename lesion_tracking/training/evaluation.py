@@ -12,19 +12,32 @@ from ..helpers import cpm, error_mm
 from ..model.matching import template_maps, template_points
 from .train import evaluate
 
-def start_point_quality(train_set, val_set):
-    """How far the start point and the dataset's registration are from the true follow-up centre."""
+def start_point_quality(train_set, val_set, methods=None, by=None):
+    """How far the start points are from the true follow-up centre.
+    methods: {name shown in the table: column with the points}; default our start point and the dataset's registration.
+    by: optional column to split the lesions by (e.g. "organ"); the table then has a row per group and an "all" row."""
+    if methods is None:
+        methods = {"start point": "start", "official registration": "official_reg"}
+
     rows = {}
     for split, table in [("train", train_set), ("val", val_set)]:
-        for name, column in [("start point", "start"), ("official registration", "official_reg")]:
-            diff = error_mm(table, column)
-            dist = np.linalg.norm(diff, axis=1)
-            rows[(split, name)] = {
-                "lesions": len(table),
-                "median mm": np.median(dist),
-                "within 10 mm %": 100 * np.mean(dist <= 10),
-                "in 96 mm crop %": 100 * np.mean(np.all(np.abs(diff) <= INPUT_SIZE / 2 - 2, axis=1)),
-            }
+        if table.empty:                     # e.g. only validation lesions were tested
+            continue
+        groups = [("all", table)]
+        if by is not None:
+            groups += list(table.groupby(by, dropna=False))
+        for group, part in groups:
+            for name, column in methods.items():
+                diff = error_mm(part, column)
+                dist = np.linalg.norm(diff, axis=1)
+                key = (split, name) if by is None else (split, group, name)
+                rows[key] = {
+                    "lesions": len(part),
+                    "median mm": np.median(dist),
+                    "within 10 mm %": 100 * np.mean(dist <= 10),
+                    "within 16 mm %": 100 * np.mean(dist <= 16),     # 16 mm = largest start point error seen in training
+                    "in 96 mm crop %": 100 * np.mean(np.all(np.abs(diff) <= INPUT_SIZE / 2 - 2, axis=1)),
+                }
     return pd.DataFrame(rows).T.round(1)
 
 @torch.no_grad()
@@ -108,3 +121,34 @@ def final_comparison(val_set, final):
     return pd.DataFrame({name: {"median mm": np.median(e), "within 5 mm %": cpm(e, 5), "within 10 mm %": cpm(e, 10),
                                 "within 20 mm %": cpm(e, 20)} for name, e in methods.items()}).T
 
+
+def paired_comparison(a, b, n_boot=2000, seed=0):
+    """
+        Same lesions, two sets of predictions (two runs, or two settings of one run): how much better is B than A?
+        a, b: tables with the columns lesion, model_mm and hit (e.g. validation_predictions.csv of two runs).
+        Each lesion is compared with itself, so this sees much smaller gains than comparing two summary tables.
+        Patients are resampled (lesions of one patient are not independent). Positive numbers = B is better.
+    """
+    both = a.merge(b, on="lesion", suffixes=("_a", "_b"))
+    both["pid"] = both.lesion.str.split("_").str[0]
+
+    def differences(t):
+        return {
+            "hit % (B - A)": 100 * (t.hit_b.mean() - t.hit_a.mean()),
+            "within 10 mm % (B - A)": cpm(t.model_mm_b, 10) - cpm(t.model_mm_a, 10),
+            "median mm (A - B)": t.model_mm_a.median() - t.model_mm_b.median(),
+        }
+
+    patients = [g for _, g in both.groupby("pid")]
+    rng = np.random.RandomState(seed)
+    boot = pd.DataFrame([differences(pd.concat([patients[k] for k in rng.randint(len(patients), size=len(patients))]))
+                         for _ in range(n_boot)])
+
+    print(f"{len(both)} lesions in both | hit only by A: {(both.hit_a & ~both.hit_b).sum()}, "
+          f"only by B: {(~both.hit_a & both.hit_b).sum()}, by both: {(both.hit_a & both.hit_b).sum()}")
+    return pd.DataFrame({
+        "observed": differences(both),
+        "95% CI low": boot.quantile(0.025),
+        "95% CI high": boot.quantile(0.975),
+        "% of resamples B better": 100 * (boot > 0).mean(),
+    }).round(2)

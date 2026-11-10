@@ -15,6 +15,7 @@ import numpy as np
 from scipy import ndimage
 
 from ..configuration import TS_DIR
+from ..helpers import load_NIfTI_volume, mm_to_voxel
 
 def run_segmentator(scan, ts_cmd, ts_device="gpu", out_dir=TS_DIR):
     """
@@ -43,7 +44,11 @@ def run_segmentator(scan, ts_cmd, ts_device="gpu", out_dir=TS_DIR):
                                 env=env)
         
     if result.returncode != 0 or not tmp.exists():
-        raise RuntimeError(f"TotalSegmentator failed on {scan.name}:\n{log.read_text()[-2000:]}")
+        # A negative exit code means the process was killed; -9 (SIGKILL) with an empty log is almost always
+        # the out-of-memory killer: fewer workers or more RAM.
+        reason = " (killed - most likely out of memory)" if result.returncode == -9 else ""
+        raise RuntimeError(f"TotalSegmentator failed on {scan.name}, exit code {result.returncode}{reason}:\n"
+                           f"{log.read_text()[-2000:]}")
     tmp.rename(out_dir / scan.name)
     log.unlink()
 
@@ -128,3 +133,34 @@ def landmarks(mask_path, min_volume_ml, edge_voxels):
         if volume_ml >= min_volume_ml and border >= edge_voxels:
             trusted[int(organ)] = (np.array([x, y, z]), volume_ml)
     return trusted
+
+def host_organ(mask_path, lesion_mm, radius_mm):
+    """
+        Which organ the lesion sits in: the most common organ label within radius_mm of the lesion centre.
+        Returns the TotalSegmentator label number, or None if there is no organ around the lesion (e.g. a lymph node).
+
+        We look at a small sphere and not only at the centre voxel, because TotalSegmentator labels healthy tissue:
+        the lesion itself is often a hole (label 0) inside the organ mask.
+    """
+    labels, _, _, spacing = load_NIfTI_volume(mask_path)
+    centre = mm_to_voxel(mask_path, lesion_mm)              # lesion centre as a voxel index of the mask
+
+    # A box around the lesion that is just big enough to hold the sphere (cut at the scan border)
+    reach = np.ceil(radius_mm / spacing).astype(int)        # sphere radius in voxels, per axis
+    lo = np.maximum(np.round(centre).astype(int) - reach, 0)
+    hi = np.minimum(np.round(centre).astype(int) + reach + 1, labels.shape)
+    if np.any(lo >= hi):                                    # the lesion is outside the scan
+        return None
+    box = labels[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]]
+
+    # Keep only the voxels of the box that are inside the sphere (distances in mm)
+    axes_mm = [(np.arange(l, h) - c) * s for l, h, c, s in zip(lo, hi, centre, spacing)]
+    dx, dy, dz = np.meshgrid(*axes_mm, indexing="ij")
+    in_sphere = dx ** 2 + dy ** 2 + dz ** 2 <= radius_mm ** 2
+
+    # Most common organ in the sphere, ignoring the background (label 0)
+    organs = box[in_sphere].astype(np.int64)
+    organs = organs[organs > 0]
+    if organs.size == 0:
+        return None
+    return int(np.bincount(organs).argmax())

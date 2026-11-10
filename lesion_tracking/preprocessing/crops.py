@@ -5,6 +5,8 @@
 
 import hashlib
 import json
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from types import SimpleNamespace
 
 import numpy as np
 from scipy import ndimage
@@ -51,9 +53,13 @@ def label_crop(path, center, size):
     raw, _, _, spacing = load_NIfTI_volume(path)
     return resample_crop(raw, center, spacing, size, order=0, fill=0).astype(np.int16)
 
+def crop_path(row, cache_dir):
+    """Where the crops of one lesion are saved."""
+    return cache_dir / f"{row.pid}_{row.lesion_id:03d}.npz"
+
 def cache_lesion(row, cache_dir):
     """Cut and save the crops of one lesion (a row of the lesion table), unless the file already exists."""
-    path = cache_dir / f"{row.pid}_{row.lesion_id:03d}.npz"
+    path = crop_path(row, cache_dir)
     if path.exists():
         return path
     
@@ -74,7 +80,10 @@ def cache_lesion(row, cache_dir):
     offset_mm = (row.fu - row.start) * fu_spacing
     target = (FU_STORED - 1) / 2 + offset_mm / VOXEL_MM
 
-    np.savez_compressed(path, **{
+    # Write to a temporary name first: a crash or interrupt mid-write must not leave a broken file that a
+    # later run would treat as finished
+    tmp = path.with_name(path.stem + ".tmp.npz")
+    np.savez_compressed(tmp, **{
         CropKey.BL_CT.value: bl_ct,
         CropKey.BL_MASK.value: (bl_labels == row.lesion_id).astype(np.uint8),     # only this lesion
         CropKey.BL_STATS.value: bl_stats,
@@ -83,13 +92,45 @@ def cache_lesion(row, cache_dir):
         CropKey.FU_STATS.value: fu_stats,
         CropKey.TARGET.value: target.astype(np.float32),
     })
+    tmp.rename(path)
     return path
 
-def cache_lesions(table, cache_dir, desc="crops"):
-    """cache_lesion() for every row; adds the columns 'file' (npz path) and 'target' to `table`."""
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    files = [cache_lesion(row, cache_dir) for row in tqdm(table.itertuples(), total=len(table), desc=desc)]
+def cache_patient(rows, cache_dir):
+    """
+        All missing lesions of one patient, in one worker process. A patient's lesions share the same scans, so
+        each scan is read from disk once (load_NIfTI_volume keeps the last few scans in memory).
+    """
+    for row in rows:
+        cache_lesion(row, cache_dir)
+    load_NIfTI_volume.cache_clear()          # free the scans before this worker takes the next patient
+    return len(rows)
 
+def cache_lesions(table, cache_dir, desc="crops", workers=1):
+    """
+        cache_lesion() for every row; adds the columns 'file' (npz path) and 'target' to `table`.
+        workers > 1: patients are cut in parallel processes (each needs RAM for a few CT scans, about 2-4 GB).
+        Lesions whose file already exists are skipped, so an interrupted run continues where it stopped.
+    """
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    rows = [SimpleNamespace(**row._asdict()) for row in table.itertuples()]   # plain objects: can go to processes
+
+    # Missing lesions, grouped by patient
+    todo = {}
+    for row in rows:
+        if not crop_path(row, cache_dir).exists():
+            todo.setdefault(row.pid, []).append(row)
+
+    with tqdm(total=len(rows), initial=len(rows) - sum(map(len, todo.values())), desc=desc) as bar:
+        if workers <= 1:
+            for patient_rows in todo.values():
+                bar.update(cache_patient(patient_rows, cache_dir))
+        else:
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                running = [pool.submit(cache_patient, patient_rows, cache_dir) for patient_rows in todo.values()]
+                for done in as_completed(running):
+                    bar.update(done.result())        # re-raises a worker's error here
+
+    files = [crop_path(row, cache_dir) for row in rows]
     table["file"] = files
     table["target"] = [np.load(file)[CropKey.TARGET] for file in files]
-    load_NIfTI_volume.cache_clear()          # free the full CT volumes kept in memory while cutting crops
+    load_NIfTI_volume.cache_clear()

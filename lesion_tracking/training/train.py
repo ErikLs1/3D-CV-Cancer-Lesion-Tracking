@@ -66,12 +66,14 @@ class CropDataset(torch.utils.data.Dataset):
         method = self.config["normalization"]
         bl_ct = normalise(crop[CropKey.BL_CT], crop[CropKey.BL_STATS], method, self.fingerprint)
         fu_ct = normalise(crop[CropKey.FU_CT][window], crop[CropKey.FU_STATS], method, self.fingerprint)
- 
+        fu_lab = crop[CropKey.FU_LAB][window]
+
         return {
             CropKey.BL_CT: torch.from_numpy(bl_ct),
             CropKey.BL_MASK: torch.from_numpy(crop[CropKey.BL_MASK].astype(np.float32)),
             CropKey.FU_CT: torch.from_numpy(fu_ct),
-            CropKey.FU_LAB: torch.from_numpy(crop[CropKey.FU_LAB][window].astype(np.int64)),
+            CropKey.FU_LAB: torch.from_numpy(fu_lab.astype(np.int64)),
+            CropKey.FU_MASK: torch.from_numpy(fu_lab == self.table.lesion_id[i]),   # only this lesion (for the loss)
             CropKey.TARGET: torch.from_numpy((target - start).astype(np.float32)),     # in input voxels (1 mm)
             CropKey.INDEX: i,
             CropKey.REG_VOXEL: torch.from_numpy(registration_voxel),
@@ -97,10 +99,11 @@ def run_model(encoder, model, batch):
  
 # Evaluation
 @torch.no_grad()
-def evaluate(encoder, model, loader, table, sigma_mm):
+def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0):
     """
         Loss and per-lesion errors (mm); the start point is scored on exactly the same lesions.
         The loss only uses lesions whose true centre is inside the window (otherwise there is no target heatmap).
+        mask_weight: see target_distribution (0 = plain Gaussian).
     """
     model.eval()
     losses, rows = [], []
@@ -110,7 +113,8 @@ def evaluate(encoder, model, loader, table, sigma_mm):
  
         ok = torch.tensor([inside(t) for t in targets])
         if ok.any():
-            losses += heatmap_loss(logits[ok.to(logits.device)], batch[CropKey.TARGET][ok], sigma_mm).tolist()
+            losses += heatmap_loss(logits[ok.to(logits.device)], batch[CropKey.TARGET][ok], sigma_mm,
+                                   batch[CropKey.FU_MASK][ok], mask_weight).tolist()
  
         preds = predict_points(logits)
         for b, i in enumerate(batch[CropKey.INDEX].tolist()):
@@ -148,18 +152,20 @@ def train(encoder, model, train_loader, val_loader, val_set, check_loader, check
     """
     optimizer = torch.optim.AdamW(model.parameters(), lr=config["lr"], weight_decay=config["weight_decay"])
     log, best, epochs_without_gain = [], None, 0
- 
+    mask_weight = config.get("mask_weight", 0.0)        # 0 (or missing) = plain Gaussian target, as before
+
     for epoch in range(1, config["epochs"] + 1):
         start, losses = time.time(), []
         for batch in train_loader:
-            loss = heatmap_loss(run_model(encoder, model, batch), batch[CropKey.TARGET], config["sigma_mm"]).mean()
+            loss = heatmap_loss(run_model(encoder, model, batch), batch[CropKey.TARGET], config["sigma_mm"],
+                                batch[CropKey.FU_MASK], mask_weight).mean()
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
             losses.append(loss.item())
  
-        check_loss, check_res = evaluate(encoder, model, check_loader, check_set, config["sigma_mm"])
-        val_loss, val_res = evaluate(encoder, model, val_loader, val_set, config["sigma_mm"])
+        check_loss, check_res = evaluate(encoder, model, check_loader, check_set, config["sigma_mm"], mask_weight)
+        val_loss, val_res = evaluate(encoder, model, val_loader, val_set, config["sigma_mm"], mask_weight)
         row = {
             "epoch": epoch,
             "train_loss": np.mean(losses),

@@ -41,8 +41,11 @@ class NNFoundationEncoder(nn.Module):
     It never trains: no gradients, and it stays in eval mode even if a parent calls .train().
     """
 
-    def __init__(self, levels, ckpt_path, device="cpu"):
+    def __init__(self, levels, ckpt_path, device="cpu", half=False):
+        """half: run the encoder in float16 on the GPU (mixed precision, about 2x faster on a V100). The features are
+        returned as float32, so template matching and the heatmap head are unchanged."""
         super().__init__()
+        self.half = half
         self.encoder = build_encoder()
         # the checkpoint holds the whole U-Net; keep only the encoder weights ("encoder.xxx" -> "xxx")
         checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=True)
@@ -54,7 +57,8 @@ class NNFoundationEncoder(nn.Module):
         for p in self.parameters():
             p.requires_grad = False
         self.to(self.device).eval()
-        print(f"nnFoundation encoder loaded from {ckpt_path}: {len(weights)} tensors, frozen")
+        print(f"nnFoundation encoder loaded from {ckpt_path}: {len(weights)} tensors, frozen"
+              + (", float16" if half and self.device.type == "cuda" else ""))
 
     def train(self, mode=True):
         return super().train(False)
@@ -62,6 +66,8 @@ class NNFoundationEncoder(nn.Module):
     @torch.no_grad()
     def forward(self, ct):
         """(B, D, H, W) normalised CT -> [feature map of each level in self.levels], each (B, C, n, n, n)."""
-        feats = self.encoder(ct[:, None].to(self.device))
-        return [feats[level] for level in self.levels]
+        use_half = self.half and self.device.type == "cuda"
+        with torch.autocast(device_type=self.device.type, dtype=torch.float16, enabled=use_half):
+            feats = self.encoder(ct[:, None].to(self.device, non_blocking=True))
+        return [feats[level].float() for level in self.levels]
 

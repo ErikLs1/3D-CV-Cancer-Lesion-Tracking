@@ -24,36 +24,6 @@ hf download MIC-DKFZ/nnFoundationCNN checkpoint_final.pth \
     --local-dir /gpfs/helios/home/lihhats/longitudinal_ct_project/nnFoundationCNN
 ```
 
-Then set the path in `lesion_tracking/config.py`:
-
-```python
-CKPT_PATH = PROJECT / "nnFoundationCNN" / "checkpoint_final.pth"
-```
-
-### 3. TotalSegmentator
-
-TotalSegmentator is run as a separate program:
-
-```bash
-which TotalSegmentator        #/.local/bin/TotalSegmentator
-```
-
-Then set that path in `lesion_tracking/config.py`:
-
-```python
-TOTALSEG_CMD = Path("/gpfs/helios/home/lihhats/.local/bin/TotalSegmentator")
-```
-
-## Development process
-
-`main` is protected, so create your own branch and open a merge request into `main`:
-
-```bash
-git checkout -b <branch-name>
-git commit -m "Some Changes"
-git push
-```
-
 # Lesion tracking pipeline
 
 - **TotalSegmentator** - gives us organ masks with organ labels (liver, lungs, kidneys, bones and so on) in both scans. The organ centres are the landmarks used to compare the two scans, the host organ of a lesion is looked up in these masks, and local registration uses the organ mask to decide which tissue to match on.
@@ -73,6 +43,41 @@ git push
 - **Feature fusion + distance channel** - combines three clues for every position: the follow-up features (what is there), the similarity map from matching (how much it looks like our lesion) and the distance to the start point (where the registration expects it). It answers the question: what do all the clues together say about each position? Matching produces one clue, fusion combines all clues.
 
 - **Heatmap head** - the only part we train. It turns the combined clues into one heatmap of where the lesion centre is likely to be, and the highest peak (refined slightly) is the final prediction.
+
+## CT values (Hounsfield units, HU)
+
+The crops are stored in HU.
+
+| Tissue                                 | HU           |
+| -------------------------------------- | ------------ |
+| Air                                    | about -1000  |
+| Lung (aerated)                         | -900 to -500 |
+| Fat                                    | -120 to -60  |
+| Water                                  | 0            |
+| Soft tissue, muscle                    | 20 to 60     |
+| Liver (without contrast)               | 40 to 60     |
+| Blood                                  | 30 to 45     |
+| Organs and vessels with contrast agent | 100 to 300   |
+| Bone                                   | 300 to 2000+ |
+
+## Crops
+
+Every crop is resampled to 1 mm voxels.
+
+- **Baseline crop** - 96 mm cube, the lesion is in the middle.
+- **Follow-up crop** - 128 mm cube stored, the start point is in the middle. The model sees a 96 mm window of it: in training the window is shifted randomly by up to 16 mm (`max_shift_mm`), in validation it is centred on the start point.
+
+How far the start point (the crop centre) is from the true follow-up lesion centre:
+
+| Lesions with the true centre ...      | Our train start point | Given registration start point | Val start point | Given registration Val start point |
+| ------------------------------------- | --------------------- | ------------------------------ | --------------- | ---------------------------------- |
+| Lesions                               | 1948                  | 1948                           | 182             | 182                                |
+| Median distance                       | 4.8 mm                | 4.2 mm                         | 6.9 mm          | 8.7 mm                             |
+| within 10 mm                          | 79.6%                 | 73.9%                          | 67.6%           | 51.1%                              |
+| within 16 mm (largest training shift) | 90.0%                 | 84.2%                          | 83.0%           | 63.2%                              |
+| inside the 96 mm window               | 99.7%                 | 97.7%                          | 97.8%           | 95.6%                              |
+
+- The official registration is only used for comparison, never as model input.
 
 # Current best model peroformance
 

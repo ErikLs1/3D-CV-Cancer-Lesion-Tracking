@@ -10,6 +10,8 @@
     and move the lesion by exactly as much as that organ's centre moved. All other lesions use steps 1-3.
 """
 
+import json
+
 import numpy as np
 import pandas as pd
 from tqdm.auto import tqdm
@@ -142,16 +144,32 @@ def needed_scans(*tables):
     return sorted(scans)
 
 
-def add_start_points(table, settings, desc="start points", column="start"):
+def add_start_points(table, settings, desc="start points", column="start", cache_file=None):
     """Add a column (default 'start') with our follow-up start point (numpy voxel index), and the columns
         'landmarks'          - number of landmarks found in both scans
         'host_organ'         - TotalSegmentator label of the organ the lesion sits in (None if none)
         '<column>_method'    - how the start point was made, e.g. 'start_method' (see estimate_start_point)
-    The first time a scan is used, its landmarks are computed from the mask (~1 s) and saved next to it."""
+    The first time a scan is used, its landmarks are computed from the mask (~1 s) and saved next to it.
+
+    cache_file: optional JSON file. Lesions already in it are read from it, new ones are computed and added.
+    Use the crop cache folder's file: the crops are cut around these points, so they must stay the same between
+    runs (local registration gives a slightly different point every time it is run)."""
+    cached = json.loads(cache_file.read_text()) if cache_file is not None and cache_file.exists() else {}
+
     # one patient after the other, so each patient's scans are read from disk only once (load_NIfTI_volume cache)
     results = {}
     for row in tqdm(table.sort_values("pid").itertuples(), total=len(table), desc=desc):
-        results[row.Index] = estimate_start_point(row, settings)
+        key = f"{row.pid}_{row.lesion_id}"
+        if key in cached:
+            start, n, host, method = cached[key]
+            results[row.Index] = (np.array(start), n, host, method)
+        else:
+            results[row.Index] = estimate_start_point(row, settings)
+            start, n, host, method = results[row.Index]
+            cached[key] = [np.asarray(start).tolist(), n, host, method]
+
+    if cache_file is not None:
+        cache_file.write_text(json.dumps(cached))
     point, n, host, method = (pd.Series([results[i][k] for i in table.index], index=table.index, dtype=object)
                               for k in range(4))
 

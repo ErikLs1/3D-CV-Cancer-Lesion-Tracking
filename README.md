@@ -24,6 +24,15 @@ hf download MIC-DKFZ/nnFoundationCNN checkpoint_final.pth \
     --local-dir /gpfs/helios/home/lihhats/longitudinal_ct_project/nnFoundationCNN
 ```
 
+### Memory (RAM)
+
+If any step like segmenation or cutting out crops runs out of RAM, it stops with a message that says so. Run it again with fewer workers or request more RAM. Finished masks and crops are kept, so it continues where it stopped.
+
+| Step             | Setting in main.ipynb           | RAM per worker          | Example               |
+| ---------------- | ------------------------------- | ----------------------- | --------------------- |
+| TotalSegmentator | `segment_scans(..., workers=1)` | not measured yet        | 1 worker around 12 GB |
+| Cutting crops    | `cache_lesions(..., workers=8)` | about 2-4 GB (estimate) | 8 workers -> 16-32 GB |
+
 # Lesion tracking pipeline
 
 - **TotalSegmentator** - gives us organ masks with organ labels (liver, lungs, kidneys, bones and so on) in both scans. The organ centres are the landmarks used to compare the two scans, the host organ of a lesion is looked up in these masks, and local registration uses the organ mask to decide which tissue to match on.

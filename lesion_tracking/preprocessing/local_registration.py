@@ -1,14 +1,24 @@
 """
-    Local image registration: refine a start point by aligning the CT around the lesion.
+    Local image registration - makes the follow-up start position of a lesion more precise.
 
-    The organ-shift start point only knows where the organ's centre went. Here we cut a box around the baseline lesion
-    and a larger box around the start point in the follow-up, and let SimpleITK find the rigid (or affine) motion that
-    best lines up the tissue in them. The lesion itself is masked out: it grows or shrinks between the scans and would
-    pull the alignment. If the lesion sits in an organ (liver, lung, ...), only that organ and a margin around it are
-    used, because neighbouring structures (ribs, spine) move differently.
-
-    The motion is centred on the lesion, so the lesion centre moves by exactly the found translation.
-    A result is only accepted if it improves the image match and stays within max_correction_mm.
+    Landmark registration gives us a approximate point of where the lesion is in the follow-up scan. It only knows
+    how far organ CENTRES moved, not how the tissue right around the lesion moved. This step fixes that by lining
+    up the CT around the lesion between the two scans.
+    
+    Pipeline:
+        1. Cut two boxes, with one sample every step_mm:
+             fixed box  - baseline CT, fixed_mm wide, centred on the baseline lesion centre
+             moving box - follow-up CT, moving_mm wide (larger, so there is room to search), centred on the start point
+        2. Choose which baseline voxels the match is measured on (fixed_mask):
+             - not the lesions (+ lesion_margin_mm): they grow or shrink between the scans and would pull the match
+             - if the lesion sits in an organ: only that organ (+ organ_margin_mm), because neighbouring structures
+               (ribs, spine) move differently from the organ
+        3. SimpleITK tries many rigid motions of the fixed box inside the moving box and keeps the one where the tissue
+           matches best.
+        4. Both boxes are centred on the lesion, and the lesion is the point (0, 0, 0). So where (0, 0, 0) ends up after
+           the motion is exactly how far the lesion centre moved, in mm.
+        5. The result is only used if it matches better than not moving at all, and if the correction is at most
+           max_correction_mm. Otherwise the old start point is kept, and the status says why.
 """
 
 import numpy as np
@@ -17,8 +27,18 @@ from scipy import ndimage
 
 from ..helpers import get_ct_scan_path, get_segmented_images_path, load_NIfTI_volume, mm_to_voxel, voxel_to_mm
 
-def box(path, centre, step_mm, size, order, fill):
-    """A cube of size^3 samples, step_mm apart, centred on a voxel index of the scan at `path` (axes = scan axes)."""
+AIR_HU = -1024 # Values not taken into consideration
+HISTOGRAM_BINS = 32 
+
+# 1. Cut boxes out of a scan
+def sample_box(path, centre, step_mm, size, order, fill):
+    """
+        A cube of size^3 values, step_mm apart, centred on `centre` (a voxel index of the scan at `path`).
+        The cube axes are the scan's own voxel axes.
+        order: 1 = linear interpolation (for CT), 0 = nearest voxel (for labels, so no label gets mixed).
+        fill: value outside the scan, in stored (raw) units.
+        Returns the values in stored units, plus slope and intercept to turn them into HU.
+    """
     raw, slope, inter, spacing = load_NIfTI_volume(path)
     offsets = (np.arange(size) - (size - 1) / 2) * step_mm
     grid = np.meshgrid(*[centre[a] + offsets / spacing[a] for a in range(3)], indexing="ij")
@@ -26,22 +46,20 @@ def box(path, centre, step_mm, size, order, fill):
     return values, slope, inter
 
 def hu_box(path, centre, step_mm, size, hu_range):
-    """CT box in HU, clipped to hu_range (outside the scan = air)."""
+    """
+        CT box in HU, clipped to hu_range so bone and air do not dominate the match. Outside the scan
+    """
     _, slope, inter, _ = load_NIfTI_volume(path)
-    values, _, _ = box(path, centre, step_mm, size, order=1, fill=(-1024 - inter) / slope)
+    values, _, _ = sample_box(path, centre, step_mm, size, order=1, fill=(-1024 - inter) / slope)
     return np.clip(values * slope + inter, *hu_range)
 
 def label_box(path, centre, step_mm, size):
-    """Label box (nearest neighbour, outside the scan = 0)."""
-    return box(path, centre, step_mm, size, order=0, fill=0)[0].astype(np.int16)
+    """Label box (nearest voxel, outside the scan = 0 = background)."""
+    values, _, _ = sample_box(path, centre, step_mm, size, order=0, fill=0)
+    return values.astype(np.int16)
 
-def to_image(array, step_mm, dtype=sitk.sitkFloat32):
-    """numpy cube -> SimpleITK image whose physical point (0, 0, 0) is the cube centre, axes in our order."""
-    image = sitk.Cast(sitk.GetImageFromArray(np.ascontiguousarray(array.transpose(2, 1, 0))), dtype)
-    image.SetSpacing([step_mm] * 3)
-    image.SetOrigin([-(array.shape[0] - 1) / 2 * step_mm] * 3)
-    return image
 
+# 2. Which baseline voxels the match is measuered on
 def fixed_mask(bl_lesions, bl_organs, host, step_mm, settings):
     """
         Which baseline voxels the match is measured on: away from every lesion and, if the lesion sits in an organ,
@@ -56,6 +74,20 @@ def fixed_mask(bl_lesions, bl_organs, host, step_mm, settings):
             mask &= organ
     return mask
 
+# 3. SimpleITK
+def to_sitk_image(array, step_mm, dtype=sitk.sitkFloat32):
+    """
+        numpy cube -> SimpleITK image.
+        SimpleITK reads numpy arrays as (z, y, x), so the axes are reversed first: the image then has our axis order.
+        The origin (position of the first voxel) is set so that the cube CENTRE is the physical point (0, 0, 0).
+    """
+    reversed_axes = np.ascontiguousarray(array.transpose(2, 1, 0))
+    image = sitk.Cast(sitk.GetImageFromArray(reversed_axes), dtype)
+    image.SetSpacing([step_mm] * 3)
+    half_width_mm = (array.shape[0] - 1) / 2 * step_mm
+    image.SetOrigin([-half_width_mm] * 3)
+    return image
+
 def metric_value(fixed, moving, mask, transform):
     """Image mismatch (Mattes mutual information, lower = better) for one transform, without optimising."""
     reg = sitk.ImageRegistrationMethod()
@@ -68,7 +100,7 @@ def metric_value(fixed, moving, mask, transform):
 def register(fixed, moving, mask, settings):
     """Find the transform (baseline box mm -> follow-up box mm) that best matches the two boxes."""
     transform = sitk.AffineTransform(3) if settings["transform"] == "affine" else sitk.Euler3DTransform()
-    transform.SetCenter((0.0, 0.0, 0.0))                     # rotate / scale around the lesion
+    transform.SetCenter((0.0, 0.0, 0.0))
 
     reg = sitk.ImageRegistrationMethod()
     reg.SetMetricAsMattesMutualInformation(numberOfHistogramBins=32)
@@ -76,10 +108,13 @@ def register(fixed, moving, mask, settings):
     reg.SetMetricSamplingPercentage(settings["sampling"], seed=0)
     reg.SetMetricFixedMask(mask)
     reg.SetInterpolator(sitk.sitkLinear)
-    reg.SetOptimizerAsRegularStepGradientDescent(learningRate=2.0, minStep=0.05, numberOfIterations=200,
-                                                 relaxationFactor=0.7)
+    reg.SetOptimizerAsRegularStepGradientDescent(
+        learningRate=2.0, 
+        minStep=0.05, 
+        numberOfIterations=200,
+        relaxationFactor=0.7
+    )
     reg.SetOptimizerScalesFromPhysicalShift()
-    # coarse to fine: first blurred and at half resolution (large motions), then sharp
     reg.SetShrinkFactorsPerLevel([2, 1])
     reg.SetSmoothingSigmasPerLevel([2.0, 1.0])
     reg.SmoothingSigmasAreSpecifiedInPhysicalUnitsOn()
@@ -106,8 +141,8 @@ def refine_point(bl_ct, fu_ct, bl_lesions, bl_organs, bl_voxel, start_voxel, hos
     if mask_np.sum() < settings["min_mask_voxels"]:
         return start_voxel, "rejected: too little tissue"
 
-    fixed, moving = to_image(fixed_np, step), to_image(moving_np, step)
-    mask = to_image(mask_np.astype(np.uint8), step, sitk.sitkUInt8)
+    fixed, moving = to_sitk_image(fixed_np, step), to_sitk_image(moving_np, step)
+    mask = to_sitk_image(mask_np.astype(np.uint8), step, sitk.sitkUInt8)
     try:
         transform = register(fixed, moving, mask, settings)
         before = metric_value(fixed, moving, mask, sitk.TranslationTransform(3))

@@ -9,7 +9,11 @@ from dynamic_network_architectures.architectures.unet import ResidualEncoderUNet
 
 def build_encoder():
     """The nnFoundationCNN encoder. (https://arxiv.org/abs/2609.26924)"""
-    unet = ResidualEncoderUNet(
+    return build_unet().encoder
+
+def build_unet(num_classes=1):
+    """The whole nnFoundationCNN U-Net (encoder + decoder); the lesion detector trains all of it."""
+    return ResidualEncoderUNet(
         input_channels=1,
         n_stages=6,
         features_per_stage=(32, 64, 128, 256, 320, 320),
@@ -17,7 +21,7 @@ def build_encoder():
         kernel_sizes=[[3, 3, 3]] * 6,
         strides=[[1, 1, 1]] + [[2, 2, 2]] * 5,
         n_blocks_per_stage=(1, 3, 4, 6, 6, 6),
-        num_classes=1,
+        num_classes=num_classes,
         n_conv_per_stage_decoder=(1, 1, 1, 1, 1),
         conv_bias=True,
         norm_op=nn.InstanceNorm3d,
@@ -25,7 +29,6 @@ def build_encoder():
         nonlin=nn.LeakyReLU,
         nonlin_kwargs={"inplace": True},
     )
-    return unet.encoder
 
 def load_encoder_weights(unet):
     """Load pretrained encoder weights"""

@@ -5,6 +5,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -14,23 +15,38 @@ import nibabel as nib
 import numpy as np
 from scipy import ndimage
 
-from ..configuration import TS_DIR
+from ..configuration import TOTALSEG_FAST, TS_DIR
 from ..helpers import load_NIfTI_volume, mm_to_voxel
 
-def run_segmentator(scan, ts_cmd, ts_device="gpu", out_dir=TS_DIR):
+def run_segmentator(scan, ts_cmd, ts_device="gpu", out_dir=TS_DIR, task=None):
     """
         Takes and secgments one CT scan at a time. Saves one mask per scand where every voxel contains the number of its organ.
+        task: a TotalSegmentator subtask (e.g. "liver_vessels" -> liver_vessels + liver_tumor, Apache-2.0). A subtask
+        is saved as a FOLDER named like the scan, one <class>.nii.gz per class (no label-number guessing).
     """
     tmp = out_dir / f"tmp_{scan.name}"
     log = out_dir / f"tmp_{scan.name}.log"
+    target = out_dir / scan.name
+    if target.exists():                      # finished meanwhile (e.g. by a still-running earlier cell)
+        return
+    if tmp.is_dir():                         # left over from an interrupted run
+        shutil.rmtree(tmp)
+    elif tmp.exists():
+        tmp.unlink()
 
     command = [
-        str(ts_cmd), "-i", 
-        str(scan), "-o", str(tmp), 
-        "--ml", "--fast", "-q", 
+        str(ts_cmd), "-i",
+        str(scan), "-o", str(tmp),
+        "-q",
         "-d", ts_device,
         "-nr", "2", "-ns", "1"
     ]
+    if task:
+        command += ["-ta", task]
+    else:
+        command.append("--ml")               # one multi-label file for the organ landmarks
+        if TOTALSEG_FAST:
+            command.append("--fast")         # 3 mm model; without it TotalSegmentator uses the full 1.5 mm model
 
     # TotalSegmentator runs on its own Python, so remove our Python settings
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
@@ -49,12 +65,15 @@ def run_segmentator(scan, ts_cmd, ts_device="gpu", out_dir=TS_DIR):
         reason = " (killed - most likely out of memory)" if result.returncode == -9 else ""
         raise RuntimeError(f"TotalSegmentator failed on {scan.name}, exit code {result.returncode}{reason}:\n"
                            f"{log.read_text()[-2000:]}")
-    tmp.rename(out_dir / scan.name)
-    log.unlink()
+    if target.exists():                      # another run finished the same scan first: keep its result
+        shutil.rmtree(tmp) if tmp.is_dir() else tmp.unlink()
+    else:
+        tmp.rename(target)
+    log.unlink(missing_ok=True)
 
 
-def segment_scans(scans, ts_cmd, ts_device="gpu", out_dir=TS_DIR, workers=1):
-    """Segment every scan that has no mask in out_dir yet"""
+def segment_scans(scans, ts_cmd, ts_device="gpu", out_dir=TS_DIR, workers=1, task=None):
+    """Segment every scan that has no mask in out_dir yet (task: see run_segmentator; use its own out_dir)"""
 
     out_dir.mkdir(exist_ok=True)
     todo = [scan for scan in scans if not (out_dir / scan.name).exists()]
@@ -64,12 +83,20 @@ def segment_scans(scans, ts_cmd, ts_device="gpu", out_dir=TS_DIR, workers=1):
     
     print(f"TotalSegmentator: {len(scans)} scans needed, {len(todo)} still to segment")
     start = time.time()
+    if not todo:
+        print("Segmentation done: all masks ready", flush=True)
+        return
+
+    # First scan alone: on a fresh machine TotalSegmentator downloads its model weights on the first run, and
+    # parallel runs would all download into the same zip file and corrupt it ("File is not a zip file").
+    run_segmentator(todo[0], ts_cmd, ts_device, out_dir, task)
+    print(f"  1/{len(todo)} {todo[0].name} ({time.time() - start:.0f} s)", flush=True)
 
     # Paralel segmentation (uses 4 workers and speeds up the execution but 4 times)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        running = {pool.submit(run_segmentator, scan, ts_cmd, ts_device, out_dir): scan for scan in todo}
+        running = {pool.submit(run_segmentator, scan, ts_cmd, ts_device, out_dir, task): scan for scan in todo[1:]}
 
-        for i, done in enumerate(as_completed(running), 1):
+        for i, done in enumerate(as_completed(running), 2):
             if done.exception():
                 for future in running:
                     future.cancel()                   # do not start the scans still waiting in the queue
@@ -113,7 +140,8 @@ def landmark_table(mask_path):
     """
         Save computed landmark next to created mask so it is computed only once.
     """
-    cache = mask_path.with_name(mask_path.name.replace(".nii.gz", ".landmarks.json"))
+    stem = mask_path.name.removesuffix(".gz").removesuffix(".nii")       # works for .nii.gz and .nii
+    cache = mask_path.with_name(stem + ".landmarks.json")
     if cache.exists():
         with open(cache) as f:
             return json.load(f)

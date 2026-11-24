@@ -11,16 +11,19 @@ from ..configuration import EXCLUDED_PATIENTS, INPUTS_DIR, SPLIT_FILE, CSVCol
 from ..helpers import distance_to_scan_edge_mm, get_ct_scan_path, parse_coordinate
 
 def read_split(path=SPLIT_FILE):
-    """{patient id: "train" or "val"} from the split file (accepts several spellings of the split names)."""
+    """{patient id: "train", "val" or "test"} from the split file (accepts several spellings of the split names).
+    train and val must be in the file; test is optional (patients of a test split are only used by the test cell)."""
     with open(path) as f:
         raw = json.load(f)
     raw = raw[0] if isinstance(raw, list) else raw
 
-    names = {"train": {"train", "training"}, "val": {"val", "valid", "validation"}}
+    names = {"train": {"train", "training"}, "val": {"val", "valid", "validation"}, "test": {"test", "testing"}}
     split_of = {}
     for split, keys in names.items():
-        key = next(k for k in raw if k.lower() in keys)
-        for pid in raw[key]:
+        key = next((k for k in raw if k.lower() in keys), None)
+        if key is None and split != "test":
+            raise KeyError(f"split file {path} has no '{split}' list (keys: {list(raw)})")
+        for pid in raw.get(key, []) if key is not None else []:
             split_of[str(pid)[:10]] = split
     return split_of
 

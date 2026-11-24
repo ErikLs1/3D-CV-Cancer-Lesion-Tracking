@@ -32,23 +32,31 @@ class HeatmapHead(nn.Module):
         Per level: [follow-up features + template similarity map] -> 1x1 conv -> 48^3 grid (2 mm cells) -> summed.
         One extra input channel: distance from the start point, so the model can learn to prefer nearby positions
         when the match is ambiguous (e.g. liver). Two 3x3x3 convs -> one score per cell = heatmap logits.
+        lesion_map=True (experiment): one more channel, a 0/1 map of where follow-up lesions are (share of each 2 mm
+        cell inside a lesion). Comes from the true masks for now (upper bound of a lesion detector).
     """
 
-    def __init__(self, width=32, dropout=0.1):
+    def __init__(self, width=32, dropout=0.1, lesion_map=False):
         super().__init__()
+        self.uses_lesion_map = lesion_map
         self.reduce = fusion_layers(width)
         self.refine = nn.Sequential(
-            nn.Conv3d(width + 1, width, 3, padding=1), nn.InstanceNorm3d(width, affine=True), nn.LeakyReLU(),
+            nn.Conv3d(width + 1 + int(lesion_map), width, 3, padding=1), nn.InstanceNorm3d(width, affine=True),
+            nn.LeakyReLU(),
             nn.Dropout3d(dropout),
             nn.Conv3d(width, width, 3, padding=1), nn.InstanceNorm3d(width, affine=True), nn.LeakyReLU(),
             nn.Conv3d(width, 1, 1),
         )
         self.register_buffer("heatmap_grid", cell_centres_grid())
 
-    def forward(self, fu_feats, sims, registration_voxel):
+    def forward(self, fu_feats, sims, registration_voxel, lesion_map=None):
         fused = fuse_levels(self.reduce, fu_feats, sims)
-        distance = distance_channel(self.heatmap_grid, registration_voxel, like=fused)
-        return self.refine(torch.cat([fused, distance], dim=1))[:, 0]     # (B, 48, 48, 48) logits
+        channels = [fused, distance_channel(self.heatmap_grid, registration_voxel, like=fused)]
+        if self.uses_lesion_map:
+            if lesion_map is None:
+                raise ValueError("This model needs a lesion map (config 'lesion_map')")
+            channels.append(F.avg_pool3d(lesion_map[:, None].to(device=fused.device, dtype=fused.dtype), 2))
+        return self.refine(torch.cat(channels, dim=1))[:, 0]     # (B, 48, 48, 48) logits
 
 # Loss
 def lesion_cells(fu_mask):

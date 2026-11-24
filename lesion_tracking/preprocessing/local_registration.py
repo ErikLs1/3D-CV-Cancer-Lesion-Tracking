@@ -19,6 +19,8 @@
            the motion is exactly how far the lesion centre moved, in mm.
         5. The result is only used if it matches better than not moving at all, and if the correction is at most
            max_correction_mm. Otherwise the old start point is kept, and the status says why.
+    Lung lesions (host in lung_organs) are compared in lung_hu_range instead of hu_range, so vessels and airways
+    count.
 """
 
 import numpy as np
@@ -88,9 +90,21 @@ def to_sitk_image(array, step_mm, dtype=sitk.sitkFloat32):
     image.SetOrigin([-half_width_mm] * 3)
     return image
 
-def metric_value(fixed, moving, mask, transform):
+def single_threaded(reg, settings):
+    """
+        With several threads, the random metric samples are summed in a different order on every run, so the same
+        lesion got a slightly (sometimes very) different start point each time. One thread = same result every run.
+    """
+    threads = settings.get("threads")
+    if threads:
+        sitk.ProcessObject.SetGlobalDefaultNumberOfThreads(threads)    # also the smoothing / resampling filters
+        if hasattr(reg, "SetNumberOfThreads"):
+            reg.SetNumberOfThreads(threads)
+    return reg
+
+def metric_value(fixed, moving, mask, transform, settings):
     """Image mismatch (Mattes mutual information, lower = better) for one transform, without optimising."""
-    reg = sitk.ImageRegistrationMethod()
+    reg = single_threaded(sitk.ImageRegistrationMethod(), settings)
     reg.SetMetricAsMattesMutualInformation(numberOfHistogramBins=32)
     reg.SetMetricFixedMask(mask)
     reg.SetInterpolator(sitk.sitkLinear)
@@ -102,7 +116,7 @@ def register(fixed, moving, mask, settings):
     transform = sitk.AffineTransform(3) if settings["transform"] == "affine" else sitk.Euler3DTransform()
     transform.SetCenter((0.0, 0.0, 0.0))
 
-    reg = sitk.ImageRegistrationMethod()
+    reg = single_threaded(sitk.ImageRegistrationMethod(), settings)
     reg.SetMetricAsMattesMutualInformation(numberOfHistogramBins=32)
     reg.SetMetricSamplingStrategy(reg.RANDOM)
     reg.SetMetricSamplingPercentage(settings["sampling"], seed=0)
@@ -121,19 +135,23 @@ def register(fixed, moving, mask, settings):
     reg.SetInitialTransform(transform, inPlace=False)
     return reg.Execute(fixed, moving)
 
-def refine_point(bl_ct, fu_ct, bl_lesions, bl_organs, bl_voxel, start_voxel, host, settings):
+def refine_point(bl_ct, fu_ct, bl_lesions, bl_organs, bl_voxel, start_voxel, host, settings, details=None):
     """
         Paths of the baseline CT, follow-up CT, baseline lesion labels and baseline TotalSegmentator labels, the
         baseline lesion centre and the follow-up start point (voxel indices), and the host organ label (or None).
         Returns (refined start point as a follow-up voxel index, status). status is "local" if the result was
         used, otherwise why it was rejected (the old start point is returned then).
+        details: optional dict, filled with what the registration found (before/after match, shift in mm, voxel
+        spacing) even when the result is rejected, so other acceptance rules can be tried later without re-running.
     """
+    details = {} if details is None else details
     step = settings["step_mm"]
     n_fixed = int(round(settings["fixed_mm"] / step))
     n_moving = int(round(settings["moving_mm"] / step))
 
-    fixed_np = hu_box(bl_ct, bl_voxel, step, n_fixed, settings["hu_range"])
-    moving_np = hu_box(fu_ct, start_voxel, step, n_moving, settings["hu_range"])
+    hu_range = settings["lung_hu_range"] if host in settings.get("lung_organs", []) else settings["hu_range"]
+    fixed_np = hu_box(bl_ct, bl_voxel, step, n_fixed, hu_range)
+    moving_np = hu_box(fu_ct, start_voxel, step, n_moving, hu_range)
     lesions = label_box(bl_lesions, bl_voxel, step, n_fixed)
     organs_centre = mm_to_voxel(bl_organs, voxel_to_mm(bl_ct, bl_voxel))   # the TS mask may use its own grid
     organs = label_box(bl_organs, organs_centre, step, n_fixed)
@@ -145,25 +163,27 @@ def refine_point(bl_ct, fu_ct, bl_lesions, bl_organs, bl_voxel, start_voxel, hos
     mask = to_sitk_image(mask_np.astype(np.uint8), step, sitk.sitkUInt8)
     try:
         transform = register(fixed, moving, mask, settings)
-        before = metric_value(fixed, moving, mask, sitk.TranslationTransform(3))
-        after = metric_value(fixed, moving, mask, transform)
+        before = metric_value(fixed, moving, mask, sitk.TranslationTransform(3), settings)
+        after = metric_value(fixed, moving, mask, transform, settings)
     except RuntimeError:                                     # e.g. too few samples inside the moving box
         return start_voxel, "rejected: registration failed"
 
     shift_mm = np.array(transform.TransformPoint((0.0, 0.0, 0.0)))   # where the lesion centre went
+    spacing = load_NIfTI_volume(fu_ct)[3]
+    details.update(before=float(before), after=float(after), shift_mm=shift_mm.tolist(),
+                   spacing=np.asarray(spacing, dtype=float).tolist())
     if np.linalg.norm(shift_mm) > settings["max_correction_mm"]:
         return start_voxel, "rejected: too far"
     if after >= before:
         return start_voxel, "rejected: no better match"
-    spacing = load_NIfTI_volume(fu_ct)[3]
     return start_voxel + shift_mm / spacing, "local"
 
-def refine_start(row, start_voxel, host, settings):
+def refine_start(row, start_voxel, host, settings, details=None):
     """refine_point for one row of the lesion table."""
     return refine_point(
         get_ct_scan_path(row.pid, "BL", row.img_bl),
         get_ct_scan_path(row.pid, "FU", row.img_fu),
         get_ct_scan_path(row.pid, "BL", row.img_bl, "mask"),
         get_segmented_images_path(row.pid, "BL", row.img_bl),
-        np.asarray(row.bl, dtype=float), np.asarray(start_voxel, dtype=float), host, settings,
+        np.asarray(row.bl, dtype=float), np.asarray(start_voxel, dtype=float), host, settings, details,
     )

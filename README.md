@@ -33,26 +33,6 @@ If any step like segmenation or cutting out crops runs out of RAM, it stops with
 | TotalSegmentator | `segment_scans(..., workers=1)` | not measured yet        | 1 worker around 12 GB |
 | Cutting crops    | `cache_lesions(..., workers=8)` | about 2-4 GB (estimate) | 8 workers -> 16-32 GB |
 
-# Lesion tracking pipeline
-
-- **TotalSegmentator** - gives us organ masks with organ labels (liver, lungs, kidneys, bones and so on) in both scans. The organ centres are the landmarks used to compare the two scans, the host organ of a lesion is looked up in these masks, and local registration uses the organ mask to decide which tissue to match on.
-
-- **Whole-body landmark registration** - compares where the organ centres are in both scans and moves the lesion the same way. It gives a rough first guess for every lesion, and it is the only start point for lesions that do not sit in an organ (lymph nodes, bone, soft tissue).
-
-- **Host organ shift** - if the lesion sits in an organ, it moves exactly as much as that organ's centre moved. This is needed because organs move on their own between scans, for example because of breathing, a differently filled stomach or bladder, or a different patient position.
-
-- **Local registration (box around the lesion)** - starts from the point given by the host organ shift or the landmark registration and aligns the CT in a small box around the lesion between the two scans. It corrects movement inside an organ that organ centres cannot see. It only searches a small area (up to about 25 mm), which is why it needs the earlier steps to bring it close first. Lung lesions are skipped because it does not help there. (Gave the biggest improvement in the start point accuracy)
-
-- **Crops + normalisation** - now that we have a start point, we cut a box around the lesion in the baseline and a box around the start point in the follow-up, and normalise the CT values. This tells the model: the lesion is probably somewhere in this box. It is not certain, so during training the box is shifted randomly, so the model learns not to trust the start point blindly.
-
-- **Encoder (nnFoundation)** - a large pretrained network, kept frozen (not trained by us), that turns both crops into feature maps at several resolutions describing what the tissue looks like.
-
-- **Template matching** - slides the features of the baseline lesion and its surroundings over the follow-up features and gives a "looks like our lesion" score at every position. It answers the question: where in the follow-up does it look like the baseline lesion? The score is higher where it looks similar and lower elsewhere.
-
-- **Feature fusion + distance channel** - combines three clues for every position: the follow-up features (what is there), the similarity map from matching (how much it looks like our lesion) and the distance to the start point (where the registration expects it). It answers the question: what do all the clues together say about each position? Matching produces one clue, fusion combines all clues.
-
-- **Heatmap head** - the only part we train. It turns the combined clues into one heatmap of where the lesion centre is likely to be, and the highest peak (refined slightly) is the final prediction.
-
 ## CT values (Hounsfield units, HU)
 
 The crops are stored in HU.
@@ -76,72 +56,76 @@ Every crop is resampled to 1 mm voxels.
 - **Baseline crop** - 96 mm cube, the lesion is in the middle.
 - **Follow-up crop** - 128 mm cube stored, the start point is in the middle. The model sees a 96 mm window of it: in training the window is shifted randomly by up to 16 mm (`max_shift_mm`), in validation it is centred on the start point.
 
-How far the start point (the crop centre) is from the true follow-up lesion centre:
+How far the start point is from the true follow-up lesion centre:
 
-| Lesions with the true centre ...      | Our train start point | Given registration start point | Val start point | Given registration Val start point |
-| ------------------------------------- | --------------------- | ------------------------------ | --------------- | ---------------------------------- |
-| Lesions                               | 1948                  | 1948                           | 182             | 182                                |
-| Median distance                       | 4.8 mm                | 4.2 mm                         | 6.9 mm          | 8.7 mm                             |
-| within 10 mm                          | 79.6%                 | 73.9%                          | 67.6%           | 51.1%                              |
-| within 16 mm (largest training shift) | 90.0%                 | 84.2%                          | 83.0%           | 63.2%                              |
-| inside the 96 mm window               | 99.7%                 | 97.7%                          | 97.8%           | 95.6%                              |
+| Lesions with the true centre ...      | Our train start point | Official registration (train) | Our val start point | Official registration (val) |
+| ------------------------------------- | --------------------- | ----------------------------- | ------------------- | --------------------------- |
+| Lesions                               | 1953                  | 1953                          | 182                 | 182                         |
+| Median distance                       | 2.2 mm                | 4.2 mm                        | 3.7 mm              | 8.7 mm                      |
+| within 10 mm                          | 89.7%                 | 73.7%                         | 76.4%               | 51.1%                       |
+| within 16 mm (largest training shift) | 94.7%                 | 84.1%                         | 86.8%               | 63.2%                       |
+| inside the 96 mm window               | 99.9%                 | 97.6%                         | 99.5%               | 95.6%                       |
 
 - The official registration is only used for comparison, never as model input.
 
-# Current best model peroformance
+# Current best model performance
 
-Run on full training (1,946 lesions, 219 patients) and validation data (182 lesions, 26 patients).
+uniGradICON start point + lesion detector v3 + heatmap head.
+Trained on the full training data (1,953 lesions), evaluated on the validation data (182 lesions, 26 patients).
+Details: [docs/results/model/model_performance_v6.md](docs/results/model/model_performance_v6.md).
 
-| Metric                  | Paper registration start point | Our start point | Start point + our model |
-| ----------------------- | ------------------------------ | --------------- | ----------------------- |
-| Median error            | 8.7 mm                         | 6.8 mm          | **4.6 mm**              |
-| Within 5 mm (CPM@5)     | 40.1%                          | 31.9%           | **53.8%**               |
-| Within 10 mm (CPM@10)   | 51.1%                          | 68.7%           | **76.4%**               |
-| Within 20 mm (CPM@20)   | 69.2%                          | 86.8%           | **89.0%**               |
-| Hit (inside the lesion) | –                              | –               | **67.0%** (122 / 182)   |
+| Metric                  | Official registration | Our start point | Start point + our model |
+|-------------------------|-----------------------|-----------------|-------------------------|
+| Median error            | 8.7 mm                | 3.7 mm          | **1.8 mm**              |
+| Within 5 mm (CPM@5)     | 40.1%                 | 59.9%           | **77.5%**               |
+| Within 10 mm (CPM@10)   | 51.1%                 | 76.4%           | **86.8%**               |
+| Within 20 mm (CPM@20)   | 69.2%                 | 91.2%           | **92.9%**               |
+| Hit (inside the lesion) | -                     | –               | **84.6%** (154 / 182)   |
+| Inside another lesion   | –                     | –               | 3.8%                    |
 
-The the registration provided by the paper is not used as the model input, it is only used for comparison.
+The official registration is not used as the model input, it is only used for comparison.
+Model vs its own start point (patient bootstrap): CPM@10 +10.4 points (95% CI 3.4..17.5), median 1.8 mm lower (CI 0.6..2.8).
 
 ### By organ
 
-| Organ              | Lesions | Hits | Hit % | Median error | CPM@5 | CPM@10 |
-| ------------------ | ------- | ---- | ----- | ------------ | ----- | ------ |
-| Soft tissue / Skin | 37      | 31   | 83.8  | 6.2 mm       | 40.5  | 73.0   |
-| Lymph node         | 37      | 30   | 81.1  | 3.5 mm       | 64.9  | 86.5   |
-| Lung               | 55      | 37   | 67.3  | 1.2 mm       | 72.7  | 72.7   |
-| Liver              | 40      | 14   | 35.0  | 7.0 mm       | 30.0  | 75.0   |
-| Skeleton           | 5       | 5    | 100   | 1.9 mm       | 60.0  | 80.0   |
-| Others             | 7       | 4    | 57.1  | 5.2 mm       | 42.9  | 71.4   |
-| Unclear            | 1       | 1    | 100   | 2.5 mm       | 100   | 100    |
+| Organ              | Lesions | Hits | Hit % | Median error | CPM@5 | CPM@10 | Start point CPM@10 |
+| ------------------ | ------- | ---- | ----- | ------------ | ----- | ------ | ------------------ |
+| Lung               | 55      | 49   | 89.1  | 0.8 mm       | 90.9  | 90.9   | 76.4               |
+| Liver              | 40      | 31   | 77.5  | 2.4 mm       | 82.5  | 92.5   | 67.5               |
+| Lymph node         | 37      | 35   | 94.6  | 1.5 mm       | 78.4  | 89.2   | 91.9               |
+| Soft tissue / Skin | 37      | 27   | 73.0  | 4.5 mm       | 51.4  | 70.3   | 67.6               |
+| Others             | 7       | 6    | 85.7  | 3.4 mm       | 71.4  | 100    | 71.4               |
+| Skeleton           | 5       | 5    | 100   | 2.1 mm       | 80.0  | 80.0   | 100                |
+| Unclear            | 1       | 1    | 100   | 1.4 mm       | 100   | 100    | 100                |
+
+### Validation, cross-validation and test
+
+| Hit %          | Validation (182) | 5-fold CV on train (1953) | Test (276, 29 patients) |
+| -------------- | ---------------- | ------------------------- | ----------------------- |
+| Model v6       | 84.6             | 88.9                      | 81.9                    |
+
+- Choices are made on validation and cross-validation. The test set is locked and has been looked at twice (model v5 and v6), so it is not used for any further choices.
 
 # Current model drawbacks
 
-### Near misses
+### Start point far off
 
-Distance from the predicted point to the edge of the true follow-up lesion.
+- 43 of 182 val lesions (24%) have a start point more than 10 mm away. Their hit is only 53.5% (11.6% land inside another lesion), against 94.2% for the rest.
+- The model cannot find lesions far from the start point by itself, so these have to be fixed by the start point.
 
-| Organ              | Hit     | Miss ≤ 2 mm from edge | Miss 2–5 mm | Miss 5–10 mm | Miss > 10 mm | Total   |
-| ------------------ | ------- | --------------------- | ----------- | ------------ | ------------ | ------- |
-| Liver              | 12      | 7                     | 8           | 10           | 3            | 40      |
-| Lung               | 35      | 3                     | 2           | 0            | 15           | 55      |
-| Lymph node         | 28      | 4                     | 3           | 2            | 0            | 37      |
-| Soft tissue / Skin | 30      | 1                     | 1           | 1            | 4            | 37      |
-| Others             | 2       | 2                     | 2           | 0            | 1            | 7       |
-| Skeleton           | 4       | 1                     | 0           | 0            | 0            | 5       |
-| Unclear            | 1       | 0                     | 0           | 0            | 0            | 1       |
-| **All**            | **112** | **18**                | **16**      | **13**       | **23**       | **182** |
+### Soft tissue / skin is the weakest organ
 
-- 70 misses: 18 are within 2 mm and 34 within 5 mm of the edge.
-- Missed lesions are smaller: median diameter 9 mm, against 14 mm for hit lesions.
-- Only 4 misses landed inside a different lesion.
+- Hit 73.0%, CPM@10 70.3%, barely better than the start point (67.6%), and 8.1% land inside another lesion.
+- These lesions have no host organ, so the start point is the least accurate there (median 6.3 mm).
 
-### Liver is the weakest organ
+### Remaining misses (cross-validation, 217 misses on 1953 lesions)
 
-- Hit is only 30–35%, although 75% of liver predictions are within 10 mm of the centre.
-- 25 of the 28 liver misses are within 10 mm of the lesion edge. The model finds the right area but not the lesion itself (low contrast between lesion and liver).
-- There was barely no improvement between full run and 150 lesion test run. Solving this problem could increase hitrate by 5-10%
+| Miss type                                   | % of all lesions |
+| ------------------------------------------- | ---------------- |
+| Far (> 5 mm from the lesion)                | 4.4              |
+| Inside another lesion                       | 2.9              |
+| Near, lesion not marked by the detector     | 2.5              |
+| Near, lesion marked by the detector         | 1.3              |
 
-### Lung: precise or far off
-
-- When the model finds a lung lesion it is very precise (median error 1.2 mm).
-- But 15 of the 20 lung misses are more than 10 mm from the lesion. The start point was too far off, and local registration does not help in the lung, so it is skipped there.
+- Most far misses have a start point more than 10 mm off.
+- Liver is no longer the weakest organ (hit 35% → 77.5% on val) since the lesion detector was added.

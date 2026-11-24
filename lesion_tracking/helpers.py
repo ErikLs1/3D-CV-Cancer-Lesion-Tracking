@@ -12,11 +12,15 @@ from .configuration import CSV_OFFSET, INPUTS_DIR, TARGETS_DIR, TS_DIR
 # File names
 def get_ct_scan_path(pid, phase, img_id, kind="img"):
     folder = TARGETS_DIR if (phase == "FU" and kind == "mask") else INPUTS_DIR
-    return folder / f"{pid}_{phase}_{kind}_{img_id:02d}.nii.gz"
+    path = folder / f"{pid}_{phase}_{kind}_{img_id:02d}.nii.gz"
+    unzipped = path.with_suffix("")                      # ".nii": some local copies are stored uncompressed
+    return unzipped if not path.exists() and unzipped.exists() else path
 
 
 def get_segmented_images_path(pid, phase, img_id):
-    return TS_DIR / get_ct_scan_path(pid, phase, img_id).name
+    path = TS_DIR / f"{pid}_{phase}_img_{img_id:02d}.nii.gz"
+    unzipped = path.with_suffix("")
+    return unzipped if not path.exists() and unzipped.exists() else path
 
 # Reading scans
 @lru_cache(maxsize=None)

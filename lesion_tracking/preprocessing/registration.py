@@ -1,16 +1,15 @@
 """
-    uniGradICON start point (settings in configuration.UNIGRADICON, used for the crops when START_FROM = "unigradicon").
+    uniGradICON start point (settings in configuration.UNIGRADICON): the point the follow-up crops are centred on.
 
-    uniGradICON (https://github.com/uncbiag/uniGradICON) is a pretrained deformable registration network. Unlike our
-    rigid local registration it can follow non-rigid motion (breathing lungs, liver), and it is not the dataset's
-    official registration, so it may be used as a start point.
+    uniGradICON (https://github.com/uncbiag/uniGradICON) is a pretrained deformable registration network. It can follow
+    non-rigid motion (breathing lungs, liver), and it is not the dataset's official registration, so it may be used as
+    a start point.
 
     Pipeline, per lesion:
         1. Cut two cubes of roi_mm (175^3 voxels = the network's input size, so nothing is resized):
              baseline cube  - centred on the baseline lesion centre
-             follow-up cube - centred on our start point (before local registration)
-           Both cubes use the scans' own voxel axes and their centre is the physical point (0, 0, 0), exactly like the
-           boxes in local_registration.py.
+             follow-up cube - centred on the landmark start point (landmark_registration.py)
+           Both cubes use the scans' own voxel axes and their centre is the physical point (0, 0, 0).
         2. uniGradICON registers them (+ io_iterations steps of instance optimisation on this pair).
         3. The transform maps baseline cube points to follow-up cube points: the lesion centre is pushed through it.
     Speed: lesions of one scan pair within share_mm of each other share one pair of cubes (centred on their mean), so
@@ -30,12 +29,23 @@ import numpy as np
 import pandas as pd
 from tqdm.auto import tqdm
 
+from scipy import ndimage
+
 from ..helpers import get_ct_scan_path, get_NIfTI_file_header, load_NIfTI_volume
-from .landmark_registration import pre_local_start
-from .local_registration import hu_box
 
 NET_SIZE = 175          # uniGradICON input: 175^3
 WEIGHTS_URL = "https://github.com/uncbiag/uniGradICON/releases/download/unigradicon_weights/Step_2_final.trch"
+
+
+def hu_box(path, centre, step_mm, size, hu_range):
+    """A cube of size^3 CT values in HU, step_mm apart, centred on `centre` (a voxel index of the scan at `path`),
+    along the scan's own voxel axes, clipped to hu_range. Outside the scan is air."""
+    raw, slope, inter, spacing = load_NIfTI_volume(path)
+    offsets = (np.arange(size) - (size - 1) / 2) * step_mm
+    grid = np.meshgrid(*[centre[a] + offsets / spacing[a] for a in range(3)], indexing="ij")
+    values = ndimage.map_coordinates(raw, grid, order=1, mode="constant", cval=(-1024 - inter) / slope,
+                                     output=np.float32)
+    return np.clip(values * slope + inter, *hu_range)
 
 
 def load_unigradicon(settings):
@@ -51,7 +61,7 @@ def load_unigradicon(settings):
 
 
 def to_itk(array, step_mm):
-    """numpy cube (our axis order) -> itk image, centre at the physical point (0, 0, 0) (see local_registration)."""
+    """numpy cube (our axis order) -> itk image, centre at the physical point (0, 0, 0)."""
     import itk
 
     image = itk.image_from_array(np.ascontiguousarray(array.transpose(2, 1, 0), dtype=np.float32))
@@ -171,8 +181,8 @@ def split_by_patient(groups, n):
 
 def add_unigradicon_starts(table, cache_dir, settings, column="start_ugi", gpus=None, start_column=None):
     """Add columns '<column>' (follow-up voxel index), '<column>_shift_mm', '<column>_status' and '<column>_group'
-    (how many lesions shared the registration). Needs the 'start' and 'start_local' columns from add_start_points.
-    The follow-up cube is centred on the landmark point (before local registration), or on start_column if given
+    (how many lesions shared the registration). Needs the 'start' column from add_start_points (the landmark point).
+    The follow-up cube is centred on the landmark point, or on start_column if given
     (e.g. a second pass from the first pass result; use settings with their own key, like UNIGRADICON_PASS2).
     Nearby lesions of one scan pair share one registration (settings['share_mm']).
     gpus: how many GPUs to use (None = all visible). With more than one, each GPU gets its own process and its own
@@ -202,8 +212,7 @@ def add_unigradicon_starts(table, cache_dir, settings, column="start_ugi", gpus=
     if todo:
         lesions = [{"key": f"{r.pid}_{r.lesion_id}", "pid": r.pid, "img_bl": int(r.img_bl), "img_fu": int(r.img_fu),
                     "bl": np.asarray(r.bl, dtype=float).tolist(),
-                    "start": (np.asarray(getattr(r, start_column), dtype=float) if start_column
-                              else pre_local_start(r.start_local, r.start)).tolist()} for r in todo]
+                    "start": np.asarray(getattr(r, start_column or "start"), dtype=float).tolist()} for r in todo]
         groups = share_groups(sorted(lesions, key=lambda g: g["pid"]), settings.get("share_mm", 0))
         shards = split_by_patient(groups, gpus)
         print(f"  {len(groups)} registrations for {len(todo)} lesions on {len(shards)} GPU(s)")
@@ -224,10 +233,10 @@ def add_unigradicon_starts(table, cache_dir, settings, column="start_ugi", gpus=
 
 def use_unigradicon_start(table, start_dir, settings, gpus=None):
     """Make the uniGradICON point the start point ('start'), the crops are then cut around it.
-    The landmark + local registration point is kept in 'start_landmarks' (for comparison) and is used where uniGradICON
-    failed. start_dir: the landmark start point folder (crop_cache_dir(START_SETTINGS)), where the uniGradICON results
-    are saved; lesions not in them yet are registered first (needs a GPU, see add_unigradicon_starts).
-    Returns the number of lesions that kept the old start point."""
+    The landmark point is kept in 'start_landmarks' (for comparison) and is used where uniGradICON failed (4 of 2417
+    lesions). start_dir: the landmark start point folder (crop_cache_dir(START_SETTINGS)), where the uniGradICON
+    results are saved; lesions not in them yet are registered first (needs a GPU, see add_unigradicon_starts).
+    Returns the number of lesions that kept the landmark point."""
     add_unigradicon_starts(table, start_dir, settings, gpus=gpus)
     ok = (table.start_ugi_status == "ok").values
     table["start_landmarks"] = table.start

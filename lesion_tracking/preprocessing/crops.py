@@ -16,6 +16,14 @@ from tqdm.auto import tqdm
 from ..configuration import CROPS_DIR, CSV_OFFSET, FU_STORED, INPUT_SIZE, VOXEL_MM, CropKey
 from ..helpers import get_ct_scan_path, load_NIfTI_volume
 
+# The final model's folders were made while local registration was still part of the settings (removed 2026-11-30,
+# see docs/analysis/start_point_analysis.md), so their names are hashes of the old settings. Their content is still
+# what the current settings make, so the current hashes point to the old names: nothing has to be computed again.
+RENAMED = {
+    "24afc0f7e5": "2a3829c310",     # START_SETTINGS: landmark start points + uniGradICON results
+    "3980d755b4": "e0ea922d94",     # CROP_SETTINGS: crops around the uniGradICON point (+ the detector folders)
+}
+
 def crop_cache_dir(landmark_settings):
     """
         Cache folder for the crops. The crops depend on the start point (landmark settings) and the crop geometry, so
@@ -25,9 +33,10 @@ def crop_cache_dir(landmark_settings):
     settings = {"landmark_registration": landmark_settings, "voxel_mm": VOXEL_MM, "input_size": INPUT_SIZE,
                 "fu_stored": FU_STORED, "csv_offset": CSV_OFFSET}
     key = hashlib.sha1(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:10]
-    folder = CROPS_DIR / key
+    folder = CROPS_DIR / RENAMED.get(key, key)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "settings.json").write_text(json.dumps(settings, indent=2))
+    if not (folder / "settings.json").exists():     # an old folder keeps the settings it was made with
+        (folder / "settings.json").write_text(json.dumps(settings, indent=2))
     return folder
 
 def resample_crop(volume, center, spacing, size, order, fill):

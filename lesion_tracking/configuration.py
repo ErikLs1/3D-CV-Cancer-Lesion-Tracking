@@ -30,7 +30,7 @@ LEVEL_CHANNELS = [64, 128, 256, 320]
 PATCH = {1: 7, 2: 5, 3: 5, 4: 3} 
 OUT_SIZE = 48 
 # Read-out: heatmap peak + weighted mean of the cells around it (1 -> 3x3x3 cells, about +-2 mm). Head CV on 1953
-# training lesions (cv.ipynb, 2026-11-23): 3 (7^3, +-6 mm) 82.4 % hit -> 1 83.8 % (+1.4, CI 0.5..2.3); 0 (peak only)
+# training lesions (cv.ipynb, removed 2026-11-30; 2026-11-23): 3 (7^3, +-6 mm) 82.4 % hit -> 1 83.8 % (+1.4, CI 0.5..2.3); 0 (peak only)
 # 79.4. Wider windows pull the point off small lesions.
 REFINE_CELLS = 1
 
@@ -66,42 +66,12 @@ LANDMARK_REGISTRATION = {
     ],
 }
 
-# Refinment of the start point. Line up the CT around the lesion between the two scans
-LOCAL_REGISTRATION = {
-    # Which lessions are refined
-    "only_host_organ": False,       # False = all lesions | True = only lesions that moved with their own organ
-    "skip_organs": [],              # lesions in these organs keep the old start point (lungs were skipped before main-48)
-    
-    # The search
-    "transform": "rigid",           # Looks for shift + rotation
-    "step_mm": 2.0,                 # sample spacing of the boxes
-    "fixed_mm": 80,                 # baseline box around the lesion
-    "moving_mm": 128,               # follow-up box around the start point (larger: the lesion may be up to ~24 mm off)
-    "hu_range": [-300, 300],        # Compare only soft tissues
-    # Lung lesions (host = a lung lobe) are matched with a lung window instead: in [-300, 300] the lung is flat air
-    # and only the vessels/airways (-1000..-300) show where the tissue moved. main-48, all 667 lung lesions:
-    # within 10 mm 80.1 -> 87.4 %, median 4.4 -> 2.8 mm.
-    "lung_organs": [10, 11, 12, 13, 14],
-    "lung_hu_range": [-1000, 200],
-
-    # Which voxels are compared
-    "lesion_margin_mm": 6,          # lesions + this margin are left out of the match (they change between scans)
-    "organ_margin_mm": 10,          # in an organ: use the organ + this margin only
-    "min_mask_voxels": 500,         # fewer usable voxels -> keep the old start point
-    
-    # Safety checks
-    "sampling": 0.3,                # share of mask voxels used per optimiser step (speed)
-    "max_correction_mm": 25,        # larger corrections are not trusted -> keep the old start point
-    "threads": 1,                   # SimpleITK threads: 1 = the same start point on every run (slower)
-    # Tested and removed (no gain):
-    #   main-3: acceptance margin that grows with the correction distance
-    #   main-5: multi-start (local reg also from the whole-body affine fit and the organ bounding-box position, lowest
-    #           Mattes MI wins): within 10 mm 80.4 -> 80.3; even the best candidate every time would give only 81.4
-}
-
 # uniGradICON (pretrained deformable registration, https://github.com/uncbiag/uniGradICON): starts from the landmark
-# point (before local registration) and follows non-rigid motion. See preprocessing/unigradicon_start.py.
-# main-8, all 2128 lesions: within 10 mm 80.4 -> 88.7 %, median 4.4 -> 2.2 mm, better for every organ.
+# point and follows non-rigid motion. It is the start point the crops are centred on; where it fails, the landmark point
+# is used. See preprocessing/registration.py.
+# main-8, all 2128 lesions (vs the old landmarks + local registration point): within 10 mm 80.4 -> 88.7 %, median
+# 4.4 -> 2.2 mm, better for every organ. Local registration was removed on 2026-11-30: uniGradICON never used it and
+# it was the start point of only 4 of 2417 lesions (docs/analysis/start_point_analysis.md).
 # Changing these settings means a new uniGradICON run (~10 h on 4-5 GPUs); share_mm only changes the batching.
 UNIGRADICON = {
     "roi_mm": 192,                  # cube cut around the lesion (BL) and the start point (FU); 175^3 voxels -> 1.1 mm
@@ -165,22 +135,13 @@ DETECTORS["v3"] = {
     "select": "lesion_f1",          # best epoch: F1 of lesions found vs blobs on a lesion (held-out), not voxel Dice
 }
 
-# Which point the follow-up crop is centred on:
-#   "unigradicon" - the uniGradICON point (falls back to the local registration point if it failed)
-#   "local"       - landmarks + local registration (main-2 / main-6 crops)
-START_FROM = "unigradicon"
-
-# Everything the landmark + local registration start points are made with. Their folder (start_points.json and the
-# uniGradICON results) is named by a hash of this.
-# The 1.5 mm masks are only added to the key when used, so the old (fast) crop folders keep their names.
-START_SETTINGS = {**LANDMARK_REGISTRATION, "local": LOCAL_REGISTRATION,
-                  **({} if TOTALSEG_FAST else {"totalseg": "1.5mm"})}
-# Everything the crops depend on. The crop folder name is a hash of this, so changing any setting above creates a new
-# folder with new crops. With START_FROM = "local" it equals START_SETTINGS, so the old crop folders keep their names.
-CROP_SETTINGS = START_SETTINGS if START_FROM == "local" else {
-    **START_SETTINGS, "start_from": START_FROM,
-    "unigradicon": {k: UNIGRADICON[k] for k in ("roi_mm", "ct_window", "io_iterations", "io_lr")},
-}
+# Everything the landmark start points are made with. Their folder (start_points.json and the uniGradICON results) is
+# named by a hash of this. The 1.5 mm masks are only added to the key when used, so the fast-mask folders keep their names.
+START_SETTINGS = {**LANDMARK_REGISTRATION, **({} if TOTALSEG_FAST else {"totalseg": "1.5mm"})}
+# Everything the crops depend on (they are cut around the uniGradICON point). The crop folder name is a hash of this,
+# so changing any setting above creates a new folder with new crops.
+CROP_SETTINGS = {**START_SETTINGS, "unigradicon": {k: UNIGRADICON[k] for k in ("roi_mm", "ct_window", "io_iterations",
+                                                                              "io_lr")}}
 
 # Patients that are left our since according to paper they are corrupted. 
 # Source: https://autopet-iv.grand-challenge.org/dataset/ (checked 2026-11-02)

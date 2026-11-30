@@ -120,13 +120,11 @@ def run_model(encoder, model, batch):
  
 # Evaluation
 @torch.no_grad()
-def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0, heatmaps=None):
+def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0):
     """
         Loss and per-lesion errors (mm); the start point is scored on exactly the same lesions.
         The loss only uses lesions whose true centre is inside the window (otherwise there is no target heatmap).
         mask_weight: see target_distribution (0 = plain Gaussian).
-        heatmaps: a dict to fill with {lesion: softmax heatmap (48^3, float16)}, for trying other ways to read the
-        point out of it later (analysis/near_misses.py). None = not kept.
     """
     model.eval()
     losses, rows = [], []
@@ -140,12 +138,8 @@ def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0, heatmaps=
                                    batch[CropKey.FU_MASK][ok], mask_weight).tolist()
  
         preds = predict_points(logits)
-        if heatmaps is not None:
-            probs = torch.softmax(logits.float().flatten(1), 1).view_as(logits).cpu().numpy().astype(np.float16)
         for b, i in enumerate(batch[CropKey.INDEX].tolist()):
             lesion_id = int(table.lesion_id[i])
-            if heatmaps is not None:
-                heatmaps[f"{table.pid[i]}_{lesion_id}"] = probs[b]
             voxel = tuple(np.clip(np.rint(preds[b]).astype(int), 0, INPUT_SIZE - 1))
             label = int(batch[CropKey.FU_LAB][b][voxel])        # which lesion the prediction landed in (0 = none)
             err = (preds[b] - targets[b]) * VOXEL_MM

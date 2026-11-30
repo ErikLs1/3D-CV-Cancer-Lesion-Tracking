@@ -63,8 +63,7 @@ flowchart TB
 ## Steps
 
 - **TotalSegmentator** - gives us organ masks with organ labels in both scans. The organ centres are the landmarks used 
-to compare the two scans, the host organ of a lesion is looked up in these masks, and local registration uses the organ 
-mask to decide which tissue to match on.
+to compare the two scans, and the host organ of a lesion is looked up in these masks.
 
 - **Whole-body landmark registration** - compares where the organ centres are in both scans and moves the lesion the same way. 
 It gives a rough first guess for every lesion.
@@ -75,14 +74,12 @@ stomach, or a different patient position.
 
 - **uniGradICON** - a pretrained deformable registration network (https://arxiv.org/pdf/2403.05780). A 192 mm cube around the click 
 in the baseline and a 192 mm cube around the landmark point in the follow-up are registered and the click is moved 
-through the deformation. Unlike the rigid box it also follows non-rigid movement, and it can correct larger errors. 
-This is the start point the model uses.
+through the deformation. It also follows non-rigid movement (breathing lungs, liver), and it can correct larger errors. 
+This is the start point the model uses. If it fails (4 of 2417 lesions), the landmark point is used instead.
 
-- **Local registration (box around the lesion)** - starts from the point given by the host organ shift or the landmark 
-registration and aligns the CT in a small box around the lesion between the two scans 
-(rigid, up to about 25 mm, lung lesions with a lung window). Before uniGradICON it gave the biggest improvement in 
-start point accuracy. Now it is only the fallback when uniGradICON fails (0 of 2128 lesions in main-8) and a comparison 
-column, so it could be removed later. (TODO: DELETE LATER???)
+- **Local registration (removed)** - a rigid registration of a small box around the lesion used to refine the landmark 
+point. uniGradICON made it unnecessary, so it was removed on 2026-11-30 
+(see [analysis/start_point_analysis.md](analysis/start_point_analysis.md)).
 
 - **Crops + normalisation** - now that we have a start point, we cut a box around the lesion in the baseline and a 
 box around the start point in the follow-up, and normalise the CT values. This tells the model: the lesion is probably 
@@ -106,7 +103,9 @@ look like the baseline lesion? The score is higher where it looks similar and lo
 - **Feature fusion + distance channel** - combines the clues for every position: the follow-up features (what is there), 
 the similarity map from matching (how much it looks like our lesion), the distance to the start point 
 (where the registration expects it) and the detector map (is there a lesion at all). It answers the question: 
-what do all the clues together say about each position? Matching produces one clue, fusion combines all clues.
+what do all the clues together say about each position? Matching produces one clue, fusion combines all clues. 
+A head retrained without the distance channel was less precise (median error +0.8 mm, CPM@10 -4.4 points on val), so 
+it stays (see [analysis/model_analysis.md](analysis/model_analysis.md)).
 
 - **Heatmap head** - turns the combined clues into one heatmap (48³ cells of 2 mm) of where the lesion centre 
 is likely to be. It is trained with a Gaussian target (sigma 2 mm) cut to the follow-up lesion mask, so the peak 

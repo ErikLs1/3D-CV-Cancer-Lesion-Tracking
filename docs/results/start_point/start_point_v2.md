@@ -1,5 +1,7 @@
 # Start point v2 — v1 + local registration
 
+> Removed from the pipeline on 2026-11-30: uniGradICON (v3) starts from the v1 point and replaced v2 everywhere. Kept here as a record. Why: [analysis/start_point_analysis.md](../../analysis/start_point_analysis.md).
+
 ## Approach
 
 - Starts from the v1 point (landmarks + host organ shift).

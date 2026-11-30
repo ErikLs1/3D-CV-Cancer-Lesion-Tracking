@@ -35,6 +35,8 @@ def distance_channel(grid, registration_voxel, like):
     """
         Distance from every heatmap cell to the start point, divided by half of the crop width -> (B, 1, 48, 48, 48).
         Lets the model prefer nearby positions when the match is ambiguous (e.g. liver).
+        Needed: a head retrained with zeros here had a 0.8 mm larger median error and CPM@10 -4.4 on val
+        (docs/analysis/model_analysis.md).
     """
     reg = registration_voxel.to(device=like.device, dtype=like.dtype)
     grid = grid.to(dtype=like.dtype)

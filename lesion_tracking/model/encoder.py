@@ -30,14 +30,6 @@ def build_unet(num_classes=1):
         nonlin_kwargs={"inplace": True},
     )
 
-def load_encoder_weights(unet):
-    """Load pretrained encoder weights"""
-    checkpoint = torch.load(map_location="cpu", weights_only=True)
-    weights = {k: v for k, v in checkpoint["network_weights"].items() if k.startswith("encoder.")}
-    missing, unexpected = unet.load_state_dict(weights, strict=False)
-    assert not [k for k in missing if k.startswith("encoder.")] and not unexpected, "checkpoint mismatch"
-    return len(weights)
-
 class NNFoundationEncoder(nn.Module):
     """
     Frozen nnFoundation encoder that returns the feature maps of the chosen stages (`levels`).

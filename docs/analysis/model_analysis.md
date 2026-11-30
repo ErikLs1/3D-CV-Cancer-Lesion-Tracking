@@ -76,3 +76,25 @@ Hit % by the start point's true error (retrained heads):
   0.5 points from training noise alone.
 - The subgroup tables use the true start error, which the model does not have. They explain the mechanism, not a rule
   that can be used.
+
+## CT normalisation: scan z-score only (nnunet_ct removed 2026-11-30)
+
+Every crop is z-scored with the mean and standard deviation of its whole scan (`scan_zscore`; the two numbers are saved
+with the crop). The alternative, `nnunet_ct`, clipped to the 0.5 / 99.5 % HU percentiles of the training lesions and
+z-scored with their mean and std (an "intensity fingerprint" computed from the training crops).
+
+main-24 (2026-11-07) compared them with everything else the same (150 training lesions, the main-20 setup):
+
+| Validation | scan_zscore (main-20) | nnunet_ct (main-24) |
+|---|---|---|
+| Hit % | 58.2 | 57.1 |
+| Within 5 mm % | 41.8 | 45.1 |
+| Within 10 mm % | 69.8 | 65.4 |
+| Within 20 mm % | 88.5 | 85.2 |
+| Liver hit % | 32.5 | 30.0 |
+
+- `nnunet_ct` was never better, apart from within 5 mm. It also didn't help liver, where the model was weakest, so the
+  liver problem was not about intensity scaling.
+- `scan_zscore` needs nothing from the training set, so the same crop gives the same input in every run and at use time.
+- The final model was trained with `scan_zscore`, so removing the other option and the fingerprint code changes no
+  result.

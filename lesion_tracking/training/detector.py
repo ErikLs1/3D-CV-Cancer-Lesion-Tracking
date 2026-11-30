@@ -61,7 +61,7 @@ def build_detector(pretrained=True, ckpt_path=CKPT_PATH):
 def load_followup(file):
     """Normalised follow-up CT (128^3, float32) and the lesion label map (0 = no lesion, else the lesion's number)."""
     crop = np.load(file)
-    ct = normalise(crop[CropKey.FU_CT], crop[CropKey.FU_STATS], "scan_zscore")
+    ct = normalise(crop[CropKey.FU_CT], crop[CropKey.FU_STATS])
     return ct, crop[CropKey.FU_LAB].astype(np.int16)
 
 

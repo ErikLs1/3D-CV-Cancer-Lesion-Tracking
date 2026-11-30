@@ -41,11 +41,10 @@ class CropDataset(torch.utils.data.Dataset):
         Validation: the window is always centred on the start point.
     """
  
-    def __init__(self, table, train, config, fingerprint=None):
+    def __init__(self, table, train, config):
         self.table = table.reset_index(drop=True)
         self.train = train
-        self.config = config            # uses "normalization" and "max_shift_mm"
-        self.fingerprint = fingerprint  # only needed for the "nnunet_ct" normalisation
+        self.config = config            # uses "max_shift_mm" and "lesion_map"
  
     def __len__(self):
         return len(self.table)
@@ -64,9 +63,8 @@ class CropDataset(torch.utils.data.Dataset):
         # where the start point is inside the chosen window
         registration_voxel = (STORED_MARGIN + CENTRE - start).astype(np.float32)
  
-        method = self.config["normalization"]
-        bl_ct = normalise(crop[CropKey.BL_CT], crop[CropKey.BL_STATS], method, self.fingerprint)
-        fu_ct = normalise(crop[CropKey.FU_CT][window], crop[CropKey.FU_STATS], method, self.fingerprint)
+        bl_ct = normalise(crop[CropKey.BL_CT], crop[CropKey.BL_STATS])
+        fu_ct = normalise(crop[CropKey.FU_CT][window], crop[CropKey.FU_STATS])
         fu_lab = crop[CropKey.FU_LAB][window]
 
         item = {

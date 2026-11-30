@@ -1,37 +1,18 @@
-# Lesion tracking with a frozen nnFoundation encoder
+# 3D Cancer Lesion Tracking in Whole-Body CT
 
-## Prerequisites
+**Team**: Erik Lihhats, Zafarzhon Irismetov, Zeeshan Ali, Fidan Ahadova
 
-### 1. Python and PyTorch
+**Project owner**: Dmytro Fishman, Better Medicine
 
-|         | version    |
-| ------- | ---------- |
-| Python  | 3.12       |
-| PyTorch | 2.8.0      |
-| GPU     | Tesla V100 |
+**Dataset**: https://www.nature.com/articles/s41597-026-07466-y
 
-PyTorch and Python need to be updated since TotalSegmentator user newer versions.
+**Description**:
 
-```bash
-pip install --user torch==2.8.0
-pip install --user dynamic_network_architectures nibabel numpy scipy pandas matplotlib tqdm huggingface_hub
-```
+Given two CT scans of the same patient and the known location of a lesion in the first scan, train a model to predict the location of that lesion in the follow-up scan. Possible approaches include predicting the 3D displacement (Δx, Δy, Δz) or a probability heatmap of the follow-up location. The task focuses on lesion localisation, not segmentation.
 
-### 2. nnFoundationCNN encoder
+Use the public longitudinal CT dataset linked below. Confirm how corresponding lesions across scans are identified, compare with a simple localisation baseline, and evaluate on held-out patients. Agree how to handle lesions that are not visible at follow-up.
 
-```bash
-hf download MIC-DKFZ/nnFoundationCNN checkpoint_final.pth \
-    --local-dir /gpfs/helios/home/lihhats/longitudinal_ct_project/nnFoundationCNN
-```
-
-### Memory (RAM)
-
-If any step like segmenation or cutting out crops runs out of RAM, it stops with a message that says so. Run it again with fewer workers or request more RAM. Finished masks and crops are kept, so it continues where it stopped.
-
-| Step             | Setting in main.ipynb           | RAM per worker          | Example               |
-| ---------------- | ------------------------------- | ----------------------- | --------------------- |
-| TotalSegmentator | `segment_scans(..., workers=1)` | not measured yet        | 1 worker around 12 GB |
-| Cutting crops    | `cache_lesions(..., workers=8)` | about 2-4 GB (estimate) | 8 workers -> 16-32 GB |
+## Results
 
 ## CT values (Hounsfield units, HU)
 
@@ -75,7 +56,7 @@ Trained on the full training data (1,953 lesions), evaluated on the validation d
 Details: [docs/results/model/model_performance_v6.md](docs/results/model/model_performance_v6.md).
 
 | Metric                  | Official registration | Our start point | Start point + our model |
-|-------------------------|-----------------------|-----------------|-------------------------|
+| ----------------------- | --------------------- | --------------- | ----------------------- |
 | Median error            | 8.7 mm                | 3.7 mm          | **1.8 mm**              |
 | Within 5 mm (CPM@5)     | 40.1%                 | 59.9%           | **77.5%**               |
 | Within 10 mm (CPM@10)   | 51.1%                 | 76.4%           | **86.8%**               |
@@ -100,9 +81,9 @@ Model vs its own start point (patient bootstrap): CPM@10 +10.4 points (95% CI 3.
 
 ### Validation, cross-validation and test
 
-| Hit %          | Validation (182) | 5-fold CV on train (1953) | Test (276, 29 patients) |
-| -------------- | ---------------- | ------------------------- | ----------------------- |
-| Model v6       | 84.6             | 88.9                      | 81.9                    |
+| Hit %    | Validation (182) | 5-fold CV on train (1953) | Test (276, 29 patients) |
+| -------- | ---------------- | ------------------------- | ----------------------- |
+| Model v6 | 84.6             | 88.9                      | 81.9                    |
 
 - Choices are made on validation and cross-validation. The test set is locked and has been looked at twice (model v5 and v6), so it is not used for any further choices.
 
@@ -120,12 +101,16 @@ Model vs its own start point (patient bootstrap): CPM@10 +10.4 points (95% CI 3.
 
 ### Remaining misses (cross-validation, 217 misses on 1953 lesions)
 
-| Miss type                                   | % of all lesions |
-| ------------------------------------------- | ---------------- |
-| Far (> 5 mm from the lesion)                | 4.4              |
-| Inside another lesion                       | 2.9              |
-| Near, lesion not marked by the detector     | 2.5              |
-| Near, lesion marked by the detector         | 1.3              |
+| Miss type                               | % of all lesions |
+| --------------------------------------- | ---------------- |
+| Far (> 5 mm from the lesion)            | 4.4              |
+| Inside another lesion                   | 2.9              |
+| Near, lesion not marked by the detector | 2.5              |
+| Near, lesion marked by the detector     | 1.3              |
 
 - Most far misses have a start point more than 10 mm off.
 - Liver is no longer the weakest organ (hit 35% → 77.5% on val) since the lesion detector was added.
+
+## References
+
+- Research papers, etc.

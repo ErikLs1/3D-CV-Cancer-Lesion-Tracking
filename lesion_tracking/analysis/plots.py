@@ -64,9 +64,9 @@ def plot_lesion(encoder, model, item, result, path):
     plt.savefig(path, dpi=100)
     plt.show()
 
-def plot_examples(encoder, model, val_set, final, config, fingerprint, folder, n=6):
+def plot_examples(encoder, model, val_set, final, config, folder, n=6):
     """plot_lesion() for the first n validation lesions, saved as <folder>/<lesion>.png."""
-    dataset = CropDataset(val_set, False, config, fingerprint)
+    dataset = CropDataset(val_set, False, config)
     model.eval()                                       # no dropout, so the picture matches the numbers in `final`
     for i in range(min(n, len(dataset))):
         result = final.iloc[i]
@@ -182,12 +182,11 @@ def plot_detector_lesion(encoder, old_model, new_model, item, row_old, row_new, 
     plt.show()
 
 
-def plot_detector_effect(encoder, old_model, new_model, val_set, old, new, config, folder, lesions=None,
-                         fingerprint=None):
+def plot_detector_effect(encoder, old_model, new_model, val_set, old, new, config, folder, lesions=None):
     """plot_detector_lesion() for the chosen lesions (default: pick_detector_examples), saved as <folder>/<lesion>.png.
     val_set and config must be the detector run's (config 'lesion_map' set), so the items carry the detector map."""
     folder.mkdir(parents=True, exist_ok=True)
-    dataset = CropDataset(val_set, False, config, fingerprint)
+    dataset = CropDataset(val_set, False, config)
     position = {lesion: i for i, lesion in enumerate(new.lesion)}       # new = final of this run, same order as val_set
     old_rows = old.set_index("lesion")
     old_model.eval()

@@ -144,7 +144,7 @@ CROP_SETTINGS = {**START_SETTINGS, "unigradicon": {k: UNIGRADICON[k] for k in ("
                                                                               "io_lr")}}
 
 # Patients that are left our since according to paper they are corrupted. 
-# Source: https://autopet-iv.grand-challenge.org/dataset/ (checked 2026-11-02)
+# Source: https://autopet-iv.grand-challenge.org/dataset/
 EXCLUDED_PATIENTS = {
     "01161aaa0b", "0e51011a4c", "65cfedc125", "7ef605fc8d", "8d3bba7425", "e165421110", "ebf11048b1",
 }

@@ -8,7 +8,8 @@ import numpy as np
 import pandas as pd
 import torch
  
-from ..configuration import CENTRE, INPUT_SIZE, STORED_MARGIN, VOXEL_MM, CropKey
+from ..configuration import CENTRE, INPUT_SIZE, STORED_MARGIN, VOXEL_MM
+from ..crop_keys import CropKey
 from ..model.heatmap import heatmap_loss, predict_points
 from ..helpers import cpm
 from ..model.matching import template_maps
@@ -61,7 +62,7 @@ class CropDataset(torch.utils.data.Dataset):
         window = tuple(slice(s, s + INPUT_SIZE) for s in start)
  
         # where the start point is inside the chosen window
-        registration_voxel = (STORED_MARGIN + CENTRE - start).astype(np.float32)
+        start_voxel = (STORED_MARGIN + CENTRE - start).astype(np.float32)
  
         bl_ct = normalise(crop[CropKey.BL_CT], crop[CropKey.BL_STATS])
         fu_ct = normalise(crop[CropKey.FU_CT][window], crop[CropKey.FU_STATS])
@@ -75,28 +76,13 @@ class CropDataset(torch.utils.data.Dataset):
             CropKey.FU_MASK: torch.from_numpy(fu_lab == self.table.lesion_id[i]),   # only this lesion (for the loss)
             CropKey.TARGET: torch.from_numpy((target - start).astype(np.float32)),     # in input voxels (1 mm)
             CropKey.INDEX: i,
-            CropKey.REG_VOXEL: torch.from_numpy(registration_voxel),
+            CropKey.START_VOXEL: torch.from_numpy(start_voxel),
         }
         lesion_map = self.config.get("lesion_map")
-        if lesion_map is not None and lesion_map.get("maps"):          # the detector's lesion probability (0..1)
+        if lesion_map:                                                  # the detector's lesion probability (0..1)
             item[CropKey.LESION_MAP] = torch.from_numpy(
                 np.ascontiguousarray(load_map(lesion_map["maps"], self.table.file[i])[window]))
-        elif lesion_map is not None:                                    # true masks (oracle test)
-            item[CropKey.LESION_MAP] = torch.from_numpy(self.lesion_map(fu_lab, i, lesion_map.get("drop", 0.0)))
         return item
-
-    def lesion_map(self, fu_lab, i, drop):
-        """
-            Experiment: 0/1 map of the follow-up lesions in the window, made from the TRUE labels = a perfect lesion
-            detector (how much could a real one help at most?). It marks all lesions, not only the tracked one.
-            drop: share of lesions left out at random, like a detector that misses some (the tracked one too).
-            Validation leaves out the same lesions every epoch (random numbers seeded by the lesion's row).
-        """
-        labels = np.unique(fu_lab[fu_lab > 0])
-        if drop > 0 and labels.size:
-            rng = np.random.default_rng(None if self.train else i)
-            labels = labels[rng.random(labels.size) >= drop]
-        return np.isin(fu_lab, labels).astype(np.float32)
 
 def make_loader(dataset, config, shuffle=False):
     """DataLoader for a CropDataset. A shuffled (training) loader also drops the last incomplete batch."""
@@ -114,7 +100,7 @@ def run_model(encoder, model, batch):
     """Batch -> heatmap logits (B, 48, 48, 48). The lesion map is only in the batch when config 'lesion_map' is set."""
     fu_feats = encoder(batch[CropKey.FU_CT])
     sims = template_maps(encoder(batch[CropKey.BL_CT]), fu_feats)
-    return model(fu_feats, sims, batch[CropKey.REG_VOXEL], batch.get(CropKey.LESION_MAP))
+    return model(fu_feats, sims, batch[CropKey.START_VOXEL], batch.get(CropKey.LESION_MAP))
  
 # Evaluation
 @torch.no_grad()
@@ -145,14 +131,15 @@ def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0):
                 "lesion": f"{table.pid[i]}_{lesion_id}",
                 "organ": table.organ[i],
                 "model_mm": float(np.linalg.norm(err)),
-                "registration_mm": float(np.linalg.norm(CENTRE - targets[b]) * VOXEL_MM),
+                "start_mm": float(np.linalg.norm(CENTRE - targets[b]) * VOXEL_MM),
                 "err_x_mm": abs(err[0]),
                 "err_y_mm": abs(err[1]),
                 "err_z_mm": abs(err[2]),
                 "hit": label == lesion_id,
                 "wrong_lesion": label not in (0, lesion_id),
-                # predicted point in voxels of the 96^3 window (+ STORED_MARGIN = stored 128^3 crop on validation)
-                "pred_x": float(preds[b][0]), "pred_y": float(preds[b][1]), "pred_z": float(preds[b][2]),
+                "pred_x": float(preds[b][0]), 
+                "pred_y": float(preds[b][1]), 
+                "pred_z": float(preds[b][2]),
             })
     model.train()
     loss = float(np.mean(losses)) if losses else float("nan")
@@ -173,7 +160,7 @@ def train(encoder, model, train_loader, val_loader, val_set, check_loader, check
     """
     optimizer = torch.optim.AdamW(model.parameters(), lr=config["lr"], weight_decay=config["weight_decay"])
     log, best, epochs_without_gain = [], None, 0
-    mask_weight = config.get("mask_weight", 0.0)        # 0 (or missing) = plain Gaussian target, as before
+    mask_weight = config["mask_weight"]
 
     for epoch in range(1, config["epochs"] + 1):
         start, losses = time.time(), []
@@ -196,8 +183,8 @@ def train(encoder, model, train_loader, val_loader, val_set, check_loader, check
             "val_median_mm": val_res.model_mm.median(),
             "val_cpm10": cpm(val_res.model_mm, 10),
             "val_hit": 100 * val_res.hit.mean(),
-            "reg_median_mm": val_res.registration_mm.median(),
-            "reg_cpm10": cpm(val_res.registration_mm, 10),
+            "start_median_mm": val_res.start_mm.median(),
+            "start_cpm10": cpm(val_res.start_mm, 10),
         }
         log.append(row)
         pd.DataFrame(log).to_csv(run_dir / "log.csv", index=False)
@@ -210,8 +197,8 @@ def train(encoder, model, train_loader, val_loader, val_set, check_loader, check
             epochs_without_gain += 1
  
         print(f"epoch {epoch:2d} | loss train {row['train_loss']:.2f} val {val_loss:.2f} | "
-              f"val median {row['val_median_mm']:.1f} mm (reg {row['reg_median_mm']:.1f}) | "
-              f"CPM@10 {row['val_cpm10']:.0f}% (reg {row['reg_cpm10']:.0f}%) | hit {row['val_hit']:.0f}% | "
+              f"val median {row['val_median_mm']:.1f} mm (start {row['start_median_mm']:.1f}) | "
+              f"CPM@10 {row['val_cpm10']:.0f}% (start {row['start_cpm10']:.0f}%) | hit {row['val_hit']:.0f}% | "
               f"{time.time() - start:.0f}s" + ("  * best" if improved else ""), flush=True)
  
         if epochs_without_gain >= config["patience"]:

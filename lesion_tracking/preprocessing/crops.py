@@ -13,7 +13,8 @@ import numpy as np
 from scipy import ndimage
 from tqdm.auto import tqdm
 
-from ..configuration import CROPS_DIR, CSV_OFFSET, FU_STORED, INPUT_SIZE, VOXEL_MM, CropKey
+from ..configuration import CROPS_DIR, CSV_OFFSET, FU_STORED, INPUT_SIZE, VOXEL_MM
+from ..crop_keys import CropKey
 from ..helpers import get_ct_scan_path, load_NIfTI_volume
 
 # The final model's folders were made while local registration was still part of the settings (removed 2026-11-30,
@@ -39,20 +40,23 @@ def crop_cache_dir(landmark_settings):
         (folder / "settings.json").write_text(json.dumps(settings, indent=2))
     return folder
 
-def resample_crop(volume, center, spacing, size, order, fill):
-    """Cut the crop """
-    offsets_mm = (np.arange(size) - (size - 1) / 2) * VOXEL_MM
+def resample_crop(volume, center, spacing, size, order, fill, step_mm=VOXEL_MM):
+    """size^3 values of `volume`, step_mm apart along the scan's own voxel axes, centred on `center` (voxel index).
+    order: 1 = linear, 0 = nearest neighbour. Outside the scan: `fill`."""
+    offsets_mm = (np.arange(size) - (size - 1) / 2) * step_mm
     grid = np.meshgrid(*[center[a] + offsets_mm / spacing[a] for a in range(3)], indexing="ij")
     return ndimage.map_coordinates(volume, grid, order=order, mode="constant", cval=fill, output=np.float32)
 
-def ct_crop_hu(path, center, size):
-    """CT crop in HU (int16), outside the scan is air)"""
+def hu_crop(path, center, size, step_mm=VOXEL_MM):
+    """CT crop in HU (float32, linear interpolation); outside the scan is air (-1024 HU)."""
     raw, slope, inter, spacing = load_NIfTI_volume(path)
+    crop = resample_crop(raw, center, spacing, size, order=1, fill=(-1024 - inter) / slope, step_mm=step_mm)
+    return crop * slope + inter
 
-    air = (-1024 - inter) / slope 
-    crop = resample_crop(raw, center, spacing, size, order=1, fill=air)
-    crop_hu = crop * slope + inter
-    crop_hu = np.clip(np.rint(crop_hu), -1024, 3071).astype(np.int16)
+def ct_crop_hu(path, center, size):
+    """CT crop in HU (int16), the scan's voxel size and [mean, std] HU of the whole scan."""
+    raw, slope, inter, spacing = load_NIfTI_volume(path)
+    crop_hu = np.clip(np.rint(hu_crop(path, center, size)), -1024, 3071).astype(np.int16)
 
     whole_scan_hu = raw[::4, ::4, ::2].astype(np.float32) * slope + inter
     scan_stats = np.array([whole_scan_hu.mean(), whole_scan_hu.std()], dtype=np.float32)
@@ -78,15 +82,15 @@ def cache_lesion(row, cache_dir):
     fu_scan = get_ct_scan_path(row.pid, "FU", row.img_fu)
     fu_mask = get_ct_scan_path(row.pid, "FU", row.img_fu, "mask")
 
-    # Baseline centered on the lesion
+    # Baseline: centred on the lesion
     bl_ct, _, bl_stats = ct_crop_hu(bl_scan, row.bl, INPUT_SIZE)
     bl_labels = label_crop(bl_mask, row.bl, INPUT_SIZE)
 
-    # Follow-up centered on the lesion
+    # Follow-up: centred on the start point (the true centre is somewhere near it)
     fu_ct, fu_spacing, fu_stats = ct_crop_hu(fu_scan, row.start, FU_STORED)
     fu_labels = label_crop(fu_mask, row.start, FU_STORED)
 
-    # The true follow-up center
+    # The true follow-up centre, as a voxel index of the stored crop
     offset_mm = (row.fu - row.start) * fu_spacing
     target = (FU_STORED - 1) / 2 + offset_mm / VOXEL_MM
 

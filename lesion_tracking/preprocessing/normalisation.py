@@ -1,7 +1,5 @@
 """
     CT normalisation: every crop is z-scored with the mean and std of its whole scan ("scan_zscore").
-    Tested and removed: "nnunet_ct" (clip to the training lesions' HU percentiles, z-score with their mean and std),
-    no gain (docs/analysis/model_analysis.md).
 """
 
 import numpy as np

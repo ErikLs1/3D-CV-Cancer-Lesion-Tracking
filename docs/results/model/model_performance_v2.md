@@ -1,7 +1,5 @@
 # Model v2 — start point v2 (v1 + local registration)
 
-**Run:** main-41 (2026-11-10, `test_run_20261110_130657`), repeat: main-42 (`test_run_20261110_140022`)
-
 ## Approach
 
 - Same model and training as v1, only the start point changed to v2 (local registration).

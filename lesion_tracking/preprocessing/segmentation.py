@@ -1,6 +1,6 @@
 """
-    TotalSegmentator - finds and classifies organs in a CT scan. We turn every organ mask ino a 
-    landmard (organ center), which is later used to predict the movement of the lesion and it's approximate location.
+    TotalSegmentator - finds and classifies organs in a CT scan. We turn every organ mask into a
+    landmark (organ centre), which is later used to predict the movement of the lesion and its approximate location.
 """
 
 import json
@@ -15,14 +15,13 @@ import nibabel as nib
 import numpy as np
 from scipy import ndimage
 
-from ..configuration import TOTALSEG_FAST, TS_DIR
+from ..configuration import TS_DIR
 from ..helpers import load_NIfTI_volume, mm_to_voxel
 
-def run_segmentator(scan, ts_cmd, ts_device="gpu", out_dir=TS_DIR, task=None):
+def run_segmentator(scan, ts_cmd, ts_device="gpu", out_dir=TS_DIR):
     """
-        Takes and secgments one CT scan at a time. Saves one mask per scand where every voxel contains the number of its organ.
-        task: a TotalSegmentator subtask (e.g. "liver_vessels" -> liver_vessels + liver_tumor, Apache-2.0). A subtask
-        is saved as a FOLDER named like the scan, one <class>.nii.gz per class (no label-number guessing).
+        Segments one CT scan with the full 1.5 mm TotalSegmentator model. Saves one mask per scan where every voxel
+        holds the number of its organ.
     """
     tmp = out_dir / f"tmp_{scan.name}"
     log = out_dir / f"tmp_{scan.name}.log"
@@ -39,14 +38,9 @@ def run_segmentator(scan, ts_cmd, ts_device="gpu", out_dir=TS_DIR, task=None):
         str(scan), "-o", str(tmp),
         "-q",
         "-d", ts_device,
-        "-nr", "2", "-ns", "1"
+        "-nr", "2", "-ns", "1",
+        "--ml",                              # one multi-label file for the organ landmarks
     ]
-    if task:
-        command += ["-ta", task]
-    else:
-        command.append("--ml")               # one multi-label file for the organ landmarks
-        if TOTALSEG_FAST:
-            command.append("--fast")         # 3 mm model; without it TotalSegmentator uses the full 1.5 mm model
 
     # TotalSegmentator runs on its own Python, so remove our Python settings
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
@@ -72,8 +66,8 @@ def run_segmentator(scan, ts_cmd, ts_device="gpu", out_dir=TS_DIR, task=None):
     log.unlink(missing_ok=True)
 
 
-def segment_scans(scans, ts_cmd, ts_device="gpu", out_dir=TS_DIR, workers=1, task=None):
-    """Segment every scan that has no mask in out_dir yet (task: see run_segmentator; use its own out_dir)"""
+def segment_scans(scans, ts_cmd, ts_device="gpu", out_dir=TS_DIR, workers=1):
+    """Segment every scan that has no mask in out_dir yet"""
 
     out_dir.mkdir(exist_ok=True)
     todo = [scan for scan in scans if not (out_dir / scan.name).exists()]
@@ -89,12 +83,12 @@ def segment_scans(scans, ts_cmd, ts_device="gpu", out_dir=TS_DIR, workers=1, tas
 
     # First scan alone: on a fresh machine TotalSegmentator downloads its model weights on the first run, and
     # parallel runs would all download into the same zip file and corrupt it ("File is not a zip file").
-    run_segmentator(todo[0], ts_cmd, ts_device, out_dir, task)
+    run_segmentator(todo[0], ts_cmd, ts_device, out_dir)
     print(f"  1/{len(todo)} {todo[0].name} ({time.time() - start:.0f} s)", flush=True)
 
-    # Paralel segmentation (uses 4 workers and speeds up the execution but 4 times)
+    # The other scans, `workers` at a time (each run needs a lot of GPU / CPU memory, so the notebook uses 1)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        running = {pool.submit(run_segmentator, scan, ts_cmd, ts_device, out_dir, task): scan for scan in todo[1:]}
+        running = {pool.submit(run_segmentator, scan, ts_cmd, ts_device, out_dir): scan for scan in todo[1:]}
 
         for i, done in enumerate(as_completed(running), 2):
             if done.exception():
@@ -138,7 +132,7 @@ def compute_landmarks(mask_path):
 @lru_cache(maxsize=64)
 def landmark_table(mask_path):
     """
-        Save computed landmark next to created mask so it is computed only once.
+        compute_landmarks(), saved next to the mask (<scan>.landmarks.json) so it is computed only once per scan.
     """
     stem = mask_path.name.removesuffix(".gz").removesuffix(".nii")       # works for .nii.gz and .nii
     cache = mask_path.with_name(stem + ".landmarks.json")
@@ -154,7 +148,8 @@ def landmark_table(mask_path):
 
 def landmarks(mask_path, min_volume_ml, edge_voxels):
     """
-        Skips organs that we do not trust a.k smaller than min_volume_ml and organs closer than edge_voxels to the scan border.
+        Organs we trust as landmarks: {organ number: (centre in scanner mm, volume in ml)}. Organs smaller than
+        min_volume_ml or closer than edge_voxels to the scan border (probably cut off) are left out.
     """
     trusted = {}
     for organ, (x, y, z, volume_ml, border) in landmark_table(mask_path).items():

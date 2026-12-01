@@ -1,6 +1,7 @@
 """
-    Template matching show us how much every follow-up position looks like baseline lesion, using the encoder features.
-    The similarity maps are inputs for the heatmap head. Basically a way of finding and locating the smaller sub-image inside a larger image.
+    Template matching: how much every follow-up position looks like the baseline lesion (with its surroundings), using
+    the encoder features. A small template from the baseline is slid over the follow-up. The similarity maps are
+    inputs of the heatmap head.
 """
 # https://pubmed.ncbi.nlm.nih.gov/35442886/
 
@@ -8,7 +9,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
  
-from ..configuration import CENTRE, INPUT_SIZE, LEVELS, OUT_SIZE, PATCH
+from ..configuration import CENTRE, INPUT_SIZE, LEVELS, PATCH
+from .grid import cell_centres
  
 def template_maps(bl_feats, fu_feats):
     """
@@ -48,8 +50,7 @@ def to_output_grid(sim, shift):
         for 'the lesion centre is in THIS cell'. `shift` removes the template's half-cell offset.
     """
     n = sim.shape[-1]
-    cell_centres = torch.arange(OUT_SIZE, device=sim.device) * (INPUT_SIZE / OUT_SIZE) + 0.5   # in 1 mm voxels
-    index = (cell_centres + 0.5 + shift) / (INPUT_SIZE / n) - 0.5                            # in feature cells
+    index = (cell_centres(sim.device) + 0.5 + shift) / (INPUT_SIZE / n) - 0.5                # in feature cells
     coord = 2 * (index + 0.5) / n - 1                                                        # grid_sample units
     grid = torch.stack(torch.meshgrid(coord, coord, coord, indexing="ij"), -1).flip(-1)
     grid = grid[None].expand(len(sim), -1, -1, -1, -1)

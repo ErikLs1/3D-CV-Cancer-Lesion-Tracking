@@ -52,7 +52,8 @@ The model gained too: on the same 150 training lesions, hit went from 60.4 % (ma
   crops are always centred on the uniGradICON point), the `start_local` column and `pre_local_start`.
 - Where uniGradICON fails, the **landmark point (v1)** is now used. It is kept in the `start_landmarks` column, which
   the start point table compares as "landmarks".
-- `hu_box` (CT cube in HU) moved into `registration.py` (then `unigradicon_start.py`), the only place that still uses it.
+- `hu_box` (CT cube in HU) moved into `registration.py` (then `unigradicon_start.py`). On 2026-12-01 it was merged
+  with the crop cutting into `crops.hu_crop`.
 
 ### Effect on the results: none
 

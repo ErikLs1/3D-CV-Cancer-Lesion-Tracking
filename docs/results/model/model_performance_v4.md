@@ -1,7 +1,5 @@
 # Model v4 — start point v3 + lesion detector v1
 
-**Run:** main-24/25 (2026-11-22, `test_run_20261122_125408`)
-
 ## Approach
 
 - Lesion detector v1: full nnFoundation U-Net (pretrained encoder + decoder, all trained), random 96³ patches of the follow-up crops, BCE + Dice, 20 epochs × 500 steps.
@@ -10,20 +8,20 @@
 
 ## Detector v1 (validation, threshold 0.5)
 
-| | Value |
-|---|---|
-| Tracked lesion marked | 81.8 % (≥ 10 mm 91.2, < 10 mm 69.6) |
-| Per organ marked | liver 77.5, lung 67.3, lymph 91.9, soft tissue 100 |
-| False alarms per 96 mm crop | 3.8 |
+|                             | Value                                              |
+| --------------------------- | -------------------------------------------------- |
+| Tracked lesion marked       | 81.8 % (≥ 10 mm 91.2, < 10 mm 69.6)                |
+| Per organ marked            | liver 77.5, lung 67.3, lymph 91.9, soft tissue 100 |
+| False alarms per 96 mm crop | 3.8                                                |
 
 ## Results vs official registration (validation, 182 lesions)
 
-| Method | Median mm | Within 5 mm % | Within 10 mm % | Within 20 mm % | Hit % |
-|---|---|---|---|---|---|
-| Official registration | 8.7 | 40.1 | 51.1 | 69.2 | TODO |
-| Start point v3 alone | 3.7 | 59.9 | 76.4 | 91.2 | – |
-| Model v3 (no detector) | 3.4 | 64.8 | 79.7 | 92.9 | 70.3 |
-| **Model v4** | 2.2 | 71.4 | 83.5 | – | 80.2 |
+| Method                 | Median mm | Within 5 mm % | Within 10 mm % | Within 20 mm % | Hit % |
+| ---------------------- | --------- | ------------- | -------------- | -------------- | ----- |
+| Official registration  | 8.7       | 40.1          | 51.1           | 69.2           | TODO  |
+| Start point v3 alone   | 3.7       | 59.9          | 76.4           | 91.2           | –     |
+| Model v3 (no detector) | 3.4       | 64.8          | 79.7           | 92.9           | 70.3  |
+| **Model v4**           | 2.2       | 71.4          | 83.5           | –              | 80.2  |
 
 Paired vs v3 (same lesions, patient bootstrap): hit +9.9 (95 % CI 2.2..18.6), 21 lesions only v4 hits vs 3 only v3.
 

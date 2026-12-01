@@ -1,5 +1,5 @@
 """
-    Lesion detector (settings: configuration.DETECTORS): a 3D U-Net that marks every lesion in a follow-up crop, from
+    Lesion detector (settings: configuration.LESION_DETECTOR): a 3D U-Net that marks every lesion in a follow-up crop, from
     the CT only.
 
     Why: with a map of where the follow-up lesions are, the heatmap head hits 94.5 % (true masks, main-20) instead of
@@ -27,7 +27,9 @@ import torch
 import torch.nn.functional as F
 from tqdm.auto import tqdm
 
-from ..configuration import CKPT_PATH, FU_STORED, INPUT_SIZE, STORED_MARGIN, VOXEL_MM, CropKey
+from ..configuration import CKPT_PATH, FU_STORED, INPUT_SIZE, STORED_MARGIN, VOXEL_MM
+from ..crop_keys import CropKey
+from ..helpers import run_on_gpus
 from ..model.encoder import build_unet
 from ..preprocessing.normalisation import normalise
 
@@ -36,10 +38,15 @@ WINDOW = (slice(STORED_MARGIN, STORED_MARGIN + INPUT_SIZE),) * 3     # the 96^3 
 
 def detector_dir(settings, crop_dir):
     """Folder of one detector: named by its settings and the crop folder it was trained on ("name" and "dir" only
-    name the folder, they are not part of the hash, so v1 keeps its old folder v1_<hash>)."""
+    name the folder, they are not part of the hash)."""
     key = {k: v for k, v in settings.items() if k not in ("dir", "name")} | {"crops": Path(crop_dir).name}
     digest = hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:8]
-    return Path(settings["dir"]) / f"{settings.get('name', 'v1')}_{digest}"
+    return Path(settings["dir"]) / f"{settings['name']}_{digest}"
+
+
+def diameter_mm(voxels):
+    """Diameter (mm) of a sphere with the same volume as `voxels` crop voxels."""
+    return float((6 * voxels / np.pi) ** (1 / 3)) * VOXEL_MM
 
 
 # Network
@@ -87,7 +94,7 @@ def lesion_index(files, cache):
             inside = np.argwhere(labels[box] == label)
             centre = inside.mean(0) + [s.start for s in box]
             rows.append({"file": f, "label": label, "z": centre[0], "y": centre[1], "x": centre[2],
-                         "lesion_mm": float((6 * len(inside) / np.pi) ** (1 / 3)) * VOXEL_MM})
+                         "lesion_mm": diameter_mm(len(inside))})
     index = pd.DataFrame(rows, columns=["file", "label", "z", "y", "x", "lesion_mm"])
     cache.parent.mkdir(parents=True, exist_ok=True)
     tmp = cache.with_suffix(f".{np.random.randint(1 << 30)}.tmp")       # several fold processes may write it at once
@@ -149,16 +156,14 @@ def lesion_recall_loss(prob, labels, min_voxels=8):
     return torch.cat(losses).mean() if losses else prob.sum() * 0
 
 
-def loss_fn(logits, labels, lesion_weight=0.0):
+def loss_fn(logits, labels, lesion_weight):
     """BCE + soft Dice over the batch (lesions are a tiny share of the voxels, Dice keeps them from being ignored),
-    + lesion_weight * lesion_recall_loss (v3: small lesions count as much as big ones)."""
+    + lesion_weight * lesion_recall_loss (small lesions count as much as big ones)."""
     target = (labels > 0).float()
     bce = F.binary_cross_entropy_with_logits(logits, target)
     prob = torch.sigmoid(logits)
     dice = 1 - (2 * (prob * target).sum() + 1) / (prob.sum() + target.sum() + 1)
-    if lesion_weight:
-        return bce + dice + lesion_weight * lesion_recall_loss(prob, labels)
-    return bce + dice
+    return bce + dice + lesion_weight * lesion_recall_loss(prob, labels)
 
 
 FLIPS = [dims for n in range(4) for dims in itertools.combinations((2, 3, 4), n)]   # all 8 mirror images
@@ -202,7 +207,7 @@ def tune_scores(model, loader, device, small_mm=10):
         for label in np.unique(labels[lesion]):
             mask = labels == label
             found.append(bool(pred[mask].any()))
-            if (6 * mask.sum() / np.pi) ** (1 / 3) * VOXEL_MM < small_mm:
+            if diameter_mm(mask.sum()) < small_mm:
                 small_found.append(found[-1])
         marked, n = ndimage.label(pred)
         blobs += n
@@ -215,7 +220,7 @@ def tune_scores(model, loader, device, small_mm=10):
             "tune_f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0}
 
 
-SELECT = {"dice": "tune_dice", "lesion_f1": "tune_f1"}     # settings "select": the held-out score that picks the epoch
+SELECT = {"lesion_f1": "tune_f1"}     # settings "select": the held-out score that picks the epoch
 
 
 # Training
@@ -231,9 +236,9 @@ def split_tune(table, share, seed):
 def train_detector(train_table, settings, out_dir, device, num_workers=8):
     """
         Train the detector on the follow-up crops of train_table (cached crop files in its 'file' column) and keep the
-        epoch with the best held-out score (settings "select": Dice, or lesion F1) as out_dir/detector.pt. Skipped if
-        that file already exists (delete it to retrain).
-        Small lesions (settings "small_mm", v3): crops with a small lesion are drawn small_crop_weight times as often,
+        epoch with the best held-out score (settings "select": lesion F1) as out_dir/detector.pt. Skipped if that file
+        already exists (delete it to retrain).
+        Small lesions (settings "small_mm"): crops with a small lesion are drawn small_crop_weight times as often,
         and with probability small_patch_share the patch is placed on one of them; "lesion_loss" adds the per-lesion
         recall loss. detector.pt only appears when training has finished (the best epoch so far is kept in
         detector.pt.part), so a stopped run starts again instead of loading a half-trained detector.
@@ -260,20 +265,16 @@ def train_detector(train_table, settings, out_dir, device, num_workers=8):
         {**settings, "tune_patients": sorted(tune.pid.unique())}, indent=2, default=str))
 
     draws = settings["steps_per_epoch"] * settings["batch_size"]
-    small_centres = {}
-    if settings.get("small_mm"):
-        index = lesion_index(fit_files, Path(settings["dir"]) / f"lesion_index_{Path(fit_files[0]).parent.name}.csv")
-        small = index[index.lesion_mm < settings["small_mm"]]
-        small_centres = {f: g[["z", "y", "x"]].values.tolist() for f, g in small.groupby("file")}
-        crop_weights = [settings.get("small_crop_weight", 1.0) if f in small_centres else 1.0 for f in fit_files]
-        sampler = torch.utils.data.WeightedRandomSampler(crop_weights, draws, replacement=True)
-        print(f"detector: {len(small_centres)}/{len(fit_files)} crops have a lesion < {settings['small_mm']} mm "
-              f"({len(small)} lesions): drawn {settings.get('small_crop_weight', 1.0):g}x as often, patch placed on "
-              f"one {100 * settings.get('small_patch_share', 0.0):.0f} % of the time")
-    else:
-        sampler = torch.utils.data.RandomSampler(range(len(fit_files)), replacement=True, num_samples=draws)
+    index = lesion_index(fit_files, Path(settings["dir"]) / f"lesion_index_{Path(fit_files[0]).parent.name}.csv")
+    small = index[index.lesion_mm < settings["small_mm"]]
+    small_centres = {f: g[["z", "y", "x"]].values.tolist() for f, g in small.groupby("file")}
+    crop_weights = [settings["small_crop_weight"] if f in small_centres else 1.0 for f in fit_files]
+    sampler = torch.utils.data.WeightedRandomSampler(crop_weights, draws, replacement=True)
+    print(f"detector: {len(small_centres)}/{len(fit_files)} crops have a lesion < {settings['small_mm']} mm "
+          f"({len(small)} lesions): drawn {settings['small_crop_weight']:g}x as often, patch placed on "
+          f"one {100 * settings['small_patch_share']:.0f} % of the time")
     fit_loader = torch.utils.data.DataLoader(
-        DetectorDataset(fit_files, True, settings["patch"], small_centres, settings.get("small_patch_share", 0.0)),
+        DetectorDataset(fit_files, True, settings["patch"], small_centres, settings["small_patch_share"]),
         batch_size=settings["batch_size"], sampler=sampler,
         num_workers=num_workers, pin_memory=device.type == "cuda", persistent_workers=num_workers > 0)
     tune_loader = torch.utils.data.DataLoader(
@@ -284,7 +285,7 @@ def train_detector(train_table, settings, out_dir, device, num_workers=8):
     amp = getattr(torch, "amp", None)
     scaler = (amp.GradScaler("cuda", enabled=device.type == "cuda") if hasattr(amp, "GradScaler")
               else torch.cuda.amp.GradScaler(enabled=device.type == "cuda"))
-    select = SELECT[settings.get("select", "dice")]
+    select = SELECT[settings["select"]]
     log, best = [], -1.0
     for epoch in range(1, settings["epochs"] + 1):
         start, losses = time.time(), []
@@ -292,14 +293,14 @@ def train_detector(train_table, settings, out_dir, device, num_workers=8):
         for ct, lesions in fit_loader:
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=device.type == "cuda"):
                 logits = model(ct.to(device, non_blocking=True))
-            loss = loss_fn(logits.float(), lesions.to(device, non_blocking=True), settings.get("lesion_loss", 0.0))
+            loss = loss_fn(logits.float(), lesions.to(device, non_blocking=True), settings["lesion_loss"])
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.step(optimizer)
             scaler.update()
             losses.append(loss.item())
         schedule.step()
-        scores = tune_scores(model, tune_loader, device, settings.get("small_mm", 10))
+        scores = tune_scores(model, tune_loader, device, settings["small_mm"])
         log.append({"epoch": epoch, "train_loss": float(np.mean(losses)), **scores})
         pd.DataFrame(log).to_csv(out_dir / "log.csv", index=False)
         improved = scores[select] > best
@@ -307,7 +308,7 @@ def train_detector(train_table, settings, out_dir, device, num_workers=8):
             best = scores[select]
             torch.save(model.state_dict(), partial)
         print(f"detector epoch {epoch:2d} | loss {np.mean(losses):.3f} | held-out Dice {scores['tune_dice']:.3f}, "
-              f"lesions found {scores['tune_recall']:.3f} (< {settings.get('small_mm', 10)} mm "
+              f"lesions found {scores['tune_recall']:.3f} (< {settings['small_mm']} mm "
               f"{scores['tune_recall_small']:.3f}), blobs on a lesion {scores['tune_precision']:.3f}, "
               f"F1 {scores['tune_f1']:.3f} | {time.time() - start:.0f}s" + ("  * best" if improved else ""), flush=True)
 
@@ -417,7 +418,7 @@ def detector_maps_for_head(train_table, eval_tables, settings, root, n_folds=5, 
         k for k in range(n_folds)
         if any(not map_file(maps, f).exists() for f in train_table[train_table.pid.isin(folds[k])].file)]
     untrained = [job for job in todo if not (job_dir(root, job) / "detector.pt").exists()]
-    if untrained and settings.get("small_mm"):      # once for all training crops, before the folds read it in parallel
+    if untrained:                                   # once for all training crops, before the folds read it in parallel
         files = train_table.file.tolist()
         lesion_index(files, Path(settings["dir"]) / f"lesion_index_{Path(files[0]).parent.name}.csv")
     gpus = max(1, min(gpus or torch.cuda.device_count() or 1, max(len(todo), 1)))
@@ -442,9 +443,6 @@ def detector_maps_for_head(train_table, eval_tables, settings, root, n_folds=5, 
 
 def run_folds_parallel(todo, gpus, train_table, settings, root, n_folds, num_workers, tta=False):
     """Detectors in waves of `gpus` processes, one per GPU. Progress = finished epochs (their log.csv) + maps made."""
-    import multiprocessing as mp
-    from concurrent.futures import ProcessPoolExecutor, wait
-
     maps = maps_folder(root, tta)
     folds = patient_folds(train_table.pid, n_folds, settings["seed"])
     fold_files = [f for k in todo if k != FULL for f in train_table[train_table.pid.isin(folds[k])].file]
@@ -454,26 +452,10 @@ def run_folds_parallel(todo, gpus, train_table, settings, root, n_folds, num_wor
         return (sum(len(pd.read_csv(p)) for p in logs if p.exists())
                 + sum(map_file(maps, f).exists() for f in fold_files))
 
-    pool = ProcessPoolExecutor(gpus, mp_context=mp.get_context("spawn"))     # CUDA cannot be used after fork
-    try:
-        with tqdm(total=len(todo) * settings["epochs"] + len(fold_files),
-                  desc="detector folds (epochs + maps)") as bar:
-            for start in range(0, len(todo), gpus):
-                wave = [pool.submit(fold_worker, k, i, train_table, settings, root, n_folds, num_workers, tta)
-                        for i, k in enumerate(todo[start:start + gpus])]
-                while True:
-                    finished, _ = wait(wave, timeout=30)
-                    bar.update(epochs_done() - bar.n)
-                    if len(finished) == len(wave):
-                        break
-                for future in wave:
-                    future.result()                     # raise a worker's error here
-    except BaseException:                               # stopped in the notebook or a fold failed: stop all GPUs
-        for process in list(pool._processes.values()):
-            process.terminate()
-        raise
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+    jobs = [(fold_worker, {"job": k, "train_table": train_table, "settings": settings, "root": root,
+                           "n_folds": n_folds, "num_workers": num_workers, "tta": tta}) for k in todo]
+    run_on_gpus(jobs, gpus, total=len(todo) * settings["epochs"] + len(fold_files), progress=epochs_done,
+                desc="detector folds (epochs + maps)", poll_s=30)
 
 
 # Judging
@@ -507,7 +489,7 @@ def score_maps(table, maps_dir, thresholds=(0.3, 0.5, 0.7)):
                 "all_found": float(np.mean([marked[labels == l].any() for l in others])) if others else np.nan,
                 "false_alarms": n - on_lesion,
                 "dice": 2 * (marked & any_lesion).sum() / max(marked.sum() + any_lesion.sum(), 1),
-                "lesion_mm": float((6 * target.sum() / np.pi) ** (1 / 3)),
+                "lesion_mm": diameter_mm(target.sum()),
             })
     return pd.DataFrame(rows)
 

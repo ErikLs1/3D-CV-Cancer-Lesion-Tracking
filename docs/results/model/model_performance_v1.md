@@ -1,7 +1,5 @@
 # Model v1 — start point v1 (TotalSegmentator + landmark registration + host organ)
 
-**Run:** main-28 (2026-11-08, `test_run_20261108_093222`)
-
 ## Approach
 
 - Start point v1 (no local registration).
@@ -12,7 +10,7 @@
 ## Results vs official registration (validation)
 
 | Method                     | Median mm | Within 5 mm % | Within 10 mm % | Within 20 mm % | Hit % |
-|----------------------------|-----------|---------------|----------------|----------------|-------|
+| -------------------------- | --------- | ------------- | -------------- | -------------- | ----- |
 | Official registration      | 8.7       | 40.1          | 51.1           | 69.2           | TODO  |
 | Start point v1 alone       | ~10.0     | –             | ~50            | –              | –     |
 | **Start point v1 + model** | 5.7       | 47.3          | 72.0           | 87.9           | 64.3  |

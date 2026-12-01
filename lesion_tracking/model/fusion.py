@@ -1,9 +1,8 @@
 """
-    Basically a way of combining multiple seat of features into a single representation of a vector.
-    The goal is to give model a more complete understanding of the image that features can provide on their own.
+    Fusion: combines several sets of features into one feature map, so the head sees all clues together.
 
-    The follow-up features and template similarity maps of every encoder level are summed into one feature map and 
-    distance to the start point is added as one more channel.
+    Per encoder level, the follow-up features and the template similarity map are put on the 48^3 heatmap grid and
+    summed over the levels; the distance to the start point is added as one more channel.
 """
 
 import torch
@@ -26,19 +25,14 @@ def fuse_levels(layers, fu_feats, sims):
         fused = fused + layer(torch.cat([f, s], 1))
     return fused
 
-def cell_centres_grid():
-    """(48, 48, 48, 3): position of every heatmap cell centre in 1 mm voxels of the 96^3 window."""
-    cell_centres = torch.arange(OUT_SIZE, dtype=torch.float32) * (INPUT_SIZE / OUT_SIZE) + 0.5
-    return torch.stack(torch.meshgrid(cell_centres, cell_centres, cell_centres, indexing="ij"), dim=-1)
-
-def distance_channel(grid, registration_voxel, like):
+def distance_channel(grid, start_voxel, like):
     """
         Distance from every heatmap cell to the start point, divided by half of the crop width -> (B, 1, 48, 48, 48).
         Lets the model prefer nearby positions when the match is ambiguous (e.g. liver).
         Needed: a head retrained with zeros here had a 0.8 mm larger median error and CPM@10 -4.4 on val
         (docs/analysis/model_analysis.md).
     """
-    reg = registration_voxel.to(device=like.device, dtype=like.dtype)
+    start = start_voxel.to(device=like.device, dtype=like.dtype)
     grid = grid.to(dtype=like.dtype)
-    distance = torch.linalg.vector_norm(grid[None] - reg[:, None, None, None, :], dim=-1)
+    distance = torch.linalg.vector_norm(grid[None] - start[:, None, None, None, :], dim=-1)
     return (distance / (INPUT_SIZE / 2))[:, None]

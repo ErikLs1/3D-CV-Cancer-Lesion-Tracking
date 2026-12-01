@@ -1,7 +1,5 @@
 # Model v6 — start point v3 + lesion detector v3 (current best)
 
-**Run:** main-34 (2026-11-23, `test_run_20261123_164118`), CV: `runs/head_cv_v3_tta`
-
 ## Approach
 
 - Detector v3 = v2 aimed at small lesions: crops with a lesion < 10 mm drawn 3× as often, half of their patches placed on the small lesion, extra per-lesion loss (0.5 × (1 − mean probability on the lesion)), best epoch picked by lesion F1 instead of voxel Dice.
@@ -10,7 +8,7 @@
 ## Detector v3 (out-of-fold on 1953 train lesions, threshold 0.5)
 
 |                       | v2 + flips  | v3 + flips  |
-|-----------------------|-------------|-------------|
+| --------------------- | ----------- | ----------- |
 | < 10 mm marked        | 58.3 %      | 83.1 %      |
 | ≥ 10 mm marked        | 85.1 %      | 90.5 %      |
 | Liver / lung marked   | 76.6 / 73.4 | 91.4 / 93.5 |
@@ -23,7 +21,7 @@ More false alarms, but the head copes (wrong lesion 3.7 → 2.9 % on CV).
 Validation (182 lesions / 26 patients):
 
 | Method                 | Median mm | Within 5 mm % | Within 10 mm % | Within 20 mm % | Hit % |
-|------------------------|-----------|---------------|----------------|----------------|-------|
+| ---------------------- | --------- | ------------- | -------------- | -------------- | ----- |
 | Official registration  | 8.7       | 40.1          | 51.1           | 69.2           | TODO  |
 | Start point v3 alone   | 3.7       | 59.9          | 76.4           | 91.2           | –     |
 | Model v3 (no detector) | 3.4       | 64.8          | 79.7           | 92.9           | 70.3  |
@@ -34,7 +32,7 @@ Model vs its own start point (patient bootstrap): within 10 mm +10.4 points (CI 
 Within 10 mm per organ (start → model): liver 67.5 → 92.5, lung 76.4 → 90.9, soft tissue 67.6 → 70.3, lymph node 91.9 → 89.2.
 
 | Measure        | Val  | CV (OOF, 1953) | Test (276 / 29 patients) |
-|----------------|------|----------------|--------------------------|
+| -------------- | ---- | -------------- | ------------------------ |
 | Hit %          | 84.6 | 88.9           | 81.9                     |
 | Median mm      | 1.8  | –              | 1.3                      |
 | Within 10 mm % | 86.8 | –              | 88.8                     |

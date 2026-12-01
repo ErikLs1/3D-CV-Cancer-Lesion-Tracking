@@ -51,21 +51,16 @@ How far the start point is from the true follow-up lesion centre:
 
 # Current best model performance
 
-uniGradICON start point + lesion detector v3 + heatmap head.
 Trained on the full training data (1,953 lesions), evaluated on the validation data (182 lesions, 26 patients).
-Details: [docs/results/model/model_performance_v6.md](docs/results/model/model_performance_v6.md).
 
-| Metric                  | Official registration | Our start point | Start point + our model |
-| ----------------------- | --------------------- | --------------- | ----------------------- |
-| Median error            | 8.7 mm                | 3.7 mm          | **1.8 mm**              |
-| Within 5 mm (CPM@5)     | 40.1%                 | 59.9%           | **77.5%**               |
-| Within 10 mm (CPM@10)   | 51.1%                 | 76.4%           | **86.8%**               |
-| Within 20 mm (CPM@20)   | 69.2%                 | 91.2%           | **92.9%**               |
-| Hit (inside the lesion) | -                     | –               | **84.6%** (154 / 182)   |
-| Inside another lesion   | –                     | –               | 3.8%                    |
-
-The official registration is not used as the model input, it is only used for comparison.
-Model vs its own start point (patient bootstrap): CPM@10 +10.4 points (95% CI 3.4..17.5), median 1.8 mm lower (CI 0.6..2.8).
+| Metric                  | Our start point | Start point + our model |
+| ----------------------- | --------------- | ----------------------- |
+| Median error            | 3.7 mm          | **1.8 mm**              |
+| Within 5 mm (CPM@5)     | 59.9%           | **77.5%**               |
+| Within 10 mm (CPM@10)   | 76.4%           | **86.8%**               |
+| Within 20 mm (CPM@20)   | 91.2%           | **92.9%**               |
+| Hit (inside the lesion) | –               | **84.6%** (154 / 182)   |
+| Inside another lesion   | –               | 3.8%                    |
 
 ### By organ
 

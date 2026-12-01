@@ -7,10 +7,12 @@ import numpy as np
 import pandas as pd
 import torch
 
-from ..configuration import CENTRE, FU_STORED, INPUT_SIZE, LEVELS, OUT_SIZE, VOXEL_MM, CropKey
+from ..configuration import CENTRE, FU_STORED, INPUT_SIZE, LEVELS, OUT_SIZE, VOXEL_MM
+from ..crop_keys import CropKey
 from ..helpers import get_ct_scan_path, get_NIfTI_file_header
 from ..model.fusion import distance_channel
-from ..model.heatmap import heatmap_loss, predict_points, target_distribution, to_cells
+from ..model.grid import to_cells, to_voxels
+from ..model.heatmap import heatmap_loss, predict_points, target_distribution
 from ..model.matching import template_maps, template_points, template_shift, to_output_grid
 from .train import CropDataset, inside, run_model
 
@@ -62,34 +64,34 @@ def check_orientation(sample):
         same.append(nib.aff2axcodes(bl_affine) == nib.aff2axcodes(fu_affine))
     check(all(same), "baseline and follow-up scans have the same axis orientation")
 
-def check_training_windows(train_ok, config, draws=200):
+def check_training_windows(train_set, config, draws=200):
     print(f"Training windows ({draws} random draws)")
-    ds = CropDataset(train_ok, True, config)
+    ds = CropDataset(train_set, True, config)
     check(all(inside(ds[int(i)][CropKey.TARGET].numpy()) for i in np.random.randint(0, len(ds), draws)),
           "the target is inside every training window")
 
-def check_start_point_position(train_ok, val_set, config, draws=20):
+def check_start_point_position(train_set, val_set, config, draws=20):
     """The start point moves together with the training window, so the true offset stays the same."""
-    print("Registration coordinate checks")
+    print("Start point coordinate checks")
     val_item = CropDataset(val_set, False, config)[0]
-    check(torch.allclose(val_item[CropKey.REG_VOXEL], torch.full((3,), CENTRE)),
-          "validation registration is at crop center")
+    check(torch.allclose(val_item[CropKey.START_VOXEL], torch.full((3,), CENTRE)),
+          "validation start point is at the crop centre")
 
-    train_ds = CropDataset(train_ok, True, config)
-    expected = train_ok.iloc[0].target - (FU_STORED - 1) / 2
+    train_ds = CropDataset(train_set, True, config)
+    expected = train_set.iloc[0].target - (FU_STORED - 1) / 2
     for i in range(draws):
         item = train_ds[0]
-        offset = item[CropKey.TARGET].numpy() - item[CropKey.REG_VOXEL].numpy()
+        offset = item[CropKey.TARGET].numpy() - item[CropKey.START_VOXEL].numpy()
         check(np.allclose(offset, expected, atol=1e-4), f"training shift {i + 1}: relative displacement preserved")
 
-def check_data(train_set, val_set, train_ok, config):
+def check_data(train_set, val_set, config):
     """All data checks: split, cached crops, scan orientation, training windows, start point position."""
     check_split(train_set, val_set)
     sample = pd.concat([train_set, val_set]).sample(min(20, len(train_set) + len(val_set)), random_state=1)
     check_crops(sample)
     check_orientation(sample)
-    check_training_windows(train_ok, config)
-    check_start_point_position(train_ok, val_set, config)
+    check_training_windows(train_set, config)
+    check_start_point_position(train_set, val_set, config)
 
 # Model
 def check_model(encoder, model, batch, config):
@@ -123,13 +125,13 @@ def check_model(encoder, model, batch, config):
     value_gap = float((on_grid.flatten(1).max(1).values - at_template).max())
     check(value_gap < 0.01, f"similarity map is aligned with the heatmap grid (similarity gap {value_gap:.4f})")
 
-    print("Dynamic registration-distance checks")
+    print("Start point distance channel checks")
     grid = model.heatmap_grid.detach().cpu()
-    reg = torch.tensor([[47.5, 47.5, 47.5], [35.5, 47.5, 47.5]])
-    distance = distance_channel(grid, reg, like=grid)[:, 0]
+    start = torch.tensor([[47.5, 47.5, 47.5], [35.5, 47.5, 47.5]])
+    distance = distance_channel(grid, start, like=grid)[:, 0]
     check(distance.shape == (2, OUT_SIZE, OUT_SIZE, OUT_SIZE), "distance map has correct shape")
     for i in range(2):
         nearest_cell = np.array(np.unravel_index(distance[i].argmin().item(), distance[i].shape))
-        nearest_position = nearest_cell * (INPUT_SIZE / OUT_SIZE) + 0.5
-        check(np.linalg.norm(nearest_position - reg[i].numpy()) <= np.sqrt(3) * (INPUT_SIZE / OUT_SIZE) / 2 + 1e-5,
-              f"sample {i}: distance minimum follows registration")
+        nearest_position = to_voxels(nearest_cell)
+        check(np.linalg.norm(nearest_position - start[i].numpy()) <= np.sqrt(3) * (INPUT_SIZE / OUT_SIZE) / 2 + 1e-5,
+              f"sample {i}: distance minimum follows the start point")

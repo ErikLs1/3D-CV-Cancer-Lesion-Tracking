@@ -42,7 +42,6 @@ class NNFoundationEncoder(nn.Module):
         super().__init__()
         self.half = half
         self.encoder = build_encoder()
-        # the checkpoint holds the whole U-Net; keep only the encoder weights ("encoder.xxx" -> "xxx")
         checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=True)
         weights = {k[len("encoder."):]: v for k, v in checkpoint["network_weights"].items()
                    if k.startswith("encoder.")}

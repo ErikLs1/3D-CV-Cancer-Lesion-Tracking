@@ -106,3 +106,13 @@ flowchart TB
 - **Heatmap head** - turns the combined clues into one heatmap (48³ cells of 2 mm) of where the lesion centre
   is likely to be. It is trained with a Gaussian target (sigma 2 mm) cut to the follow-up lesion mask, so the peak
   learns to sit inside the lesion. The highest peak, refined by the weighted mean of its 3³ neighbourhood, is the final prediction.
+
+### Head training settings
+
+| Setting        | Value         | Why                                                                                                         |
+| -------------- | ------------- | ----------------------------------------------------------------------------------------------------------- |
+| `max_shift_mm` | 16            | The training window is shifted at random by up to 16 mm, so the head does not trust the start point blindly |
+| `sigma_mm`     | 2.0           | Width of the target around the true centre. 4 → 2 mm gave hit +13 points                                    |
+| `mask_weight`  | 1.0           | Target only inside the lesion mask (0 = plain Gaussian)                                                     |
+| `lesion_map`   | detector, tta | Detector map as an extra input (v3, 8 flips)                                                                |
+| `min_edge_mm`  | 10            | Training only: start point at the scan edge                                                                 |

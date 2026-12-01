@@ -6,7 +6,6 @@
 - Baseline: 192 mm cube centred on the click. Follow-up: 192 mm cube centred on the v1 point (landmarks + host organ, **not** the v2 point). Resampled to 175³ (~1.1 mm), HU window [-1000, 1000].
 - Network + 50 steps of instance optimisation, then the click is moved through the deformation field.
 - Lesions of one scan pair within 40 mm share one registration (speed). ~17 s per lesion on 5 V100s, ~10 h for all lesions.
-- If uniGradICON fails, the v1 point is used: 4 of 2417 lesions (train 2 / 1959, val 0 / 182, test 2 / 276). Until 2026-11-30 the v2 point was used there; v2 was then removed ([analysis](../../analysis/start_point_analysis.md)).
 
 ## Results vs official registration
 

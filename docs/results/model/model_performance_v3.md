@@ -1,7 +1,5 @@
 # Model v3 — start point v3 (uniGradICON)
 
-**Run:** main-9 (2026-11-20, `test_run_20261120_151118`)
-
 ## Approach
 
 - Same model and training as v2, follow-up crop now centred on the uniGradICON point (start point v3).
@@ -10,11 +8,11 @@
 
 ## Results vs official registration (validation, 182 lesions / 26 patients)
 
-| Method | Median mm | Within 5 mm % | Within 10 mm % | Within 20 mm % | Hit % |
-|---|---|---|---|---|---|
-| Official registration | 8.7 | 40.1 | 51.1 | 69.2 | TODO |
-| Start point v3 alone | 3.7 | 59.9 | 76.4 | 91.2 | – |
-| **Start point v3 + model** | 3.4 | 64.8 | 79.7 | 92.9 | 70.3 |
+| Method                     | Median mm | Within 5 mm % | Within 10 mm % | Within 20 mm % | Hit % |
+| -------------------------- | --------- | ------------- | -------------- | -------------- | ----- |
+| Official registration      | 8.7       | 40.1          | 51.1           | 69.2           | TODO  |
+| Start point v3 alone       | 3.7       | 59.9          | 76.4           | 91.2           | –     |
+| **Start point v3 + model** | 3.4       | 64.8          | 79.7           | 92.9           | 70.3  |
 
 Locked test set (276 lesions / 29 patients): hit 71.0 (74.3 with the later 3³ read-out).
 

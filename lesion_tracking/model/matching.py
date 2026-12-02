@@ -1,6 +1,7 @@
 """
-    Template matching show us how much every follow-up position looks like baseline lesion, using the encoder features.
-    The similarity maps are inputs for the heatmap head. Basically a way of finding and locating the smaller sub-image inside a larger image.
+    Template matching: how much every follow-up position looks like the baseline lesion (with its surroundings), using
+    the encoder features. A small template from the baseline is slid over the follow-up. The similarity maps are
+    inputs of the heatmap head.
 """
 # https://pubmed.ncbi.nlm.nih.gov/35442886/
 
@@ -8,7 +9,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
  
-from ..configuration import CENTRE, INPUT_SIZE, LEVELS, OUT_SIZE, PATCH
+from ..configuration import CENTRE, INPUT_SIZE, LEVELS, PATCH
+from .grid import cell_centres
  
 def template_maps(bl_feats, fu_feats):
     """
@@ -48,31 +50,8 @@ def to_output_grid(sim, shift):
         for 'the lesion centre is in THIS cell'. `shift` removes the template's half-cell offset.
     """
     n = sim.shape[-1]
-    cell_centres = torch.arange(OUT_SIZE, device=sim.device) * (INPUT_SIZE / OUT_SIZE) + 0.5   # in 1 mm voxels
-    index = (cell_centres + 0.5 + shift) / (INPUT_SIZE / n) - 0.5                            # in feature cells
+    index = (cell_centres(sim.device) + 0.5 + shift) / (INPUT_SIZE / n) - 0.5                # in feature cells
     coord = 2 * (index + 0.5) / n - 1                                                        # grid_sample units
     grid = torch.stack(torch.meshgrid(coord, coord, coord, indexing="ij"), -1).flip(-1)
     grid = grid[None].expand(len(sim), -1, -1, -1, -1)
     return F.grid_sample(sim, grid, mode="bilinear", padding_mode="border", align_corners=False)
- 
- 
-# Old matching (lesion only, no surroundings). The model does not use it, only the diagnostics do.
-def lesion_fingerprint(bl_feats, bl_mask):
-    """Average baseline feature vector inside the lesion, one per level. bl_mask: (B, 96, 96, 96)."""
-    mask = bl_mask[:, None].to(bl_feats[0].device)
-    fingerprints = []
-    for f in bl_feats:
-        m = F.adaptive_max_pool3d(mask, f.shape[2:])
-        empty = m.flatten(1).sum(1) == 0
-        if empty.any():                                  # tiny lesion: use the centre voxel
-            c = [s // 2 for s in f.shape[2:]]
-            m[empty, :, c[0], c[1], c[2]] = 1
-        fingerprints.append((f * m).sum((2, 3, 4)) / m.sum((2, 3, 4)))
-    return fingerprints
- 
-def similarity_maps(fu_feats, fingerprints):
-    """Cosine similarity of every follow-up voxel to the baseline fingerprint, per level."""
-    maps = []
-    for f, fp in zip(fu_feats, fingerprints):
-        maps.append((F.normalize(f, dim=1) * F.normalize(fp, dim=1)[:, :, None, None, None]).sum(1, keepdim=True))
-    return maps

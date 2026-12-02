@@ -1,10 +1,12 @@
 """Reusable code for lesion tracking.
 
-    config.py         fixed settings: paths, crop/model geometry, column and array names
-    helpers.py        file names, reading scans, voxel <-> mm, error metrics
-    encoder.py        the frozen, pretrained nnFoundation encoder
-    segmentation.py   TotalSegmentator masks -> organ landmarks
-    stage1.py         organ landmarks -> follow-up start point of each lesion
-    crops.py          cutting and caching the CT crops
-    normalisation.py  CT intensity normalisation
+    configuration.py    settings of the final model: paths, geometry, start point and detector settings
+    crop_keys.py        names of the arrays in the cached crops and dataset items
+    helpers.py          file names, reading scans, voxel <-> mm, error metrics, running jobs on several GPUs
+
+    preprocessing/      lesion table and split (dataset), TotalSegmentator (segmentation), landmark start point
+                        (landmark_registration), uniGradICON start point (registration), crops, CT normalisation
+    model/              frozen nnFoundation encoder, template matching, fusion, heatmap grid and head
+    training/           head training, lesion detector, evaluation
+    analysis/           plots
 """

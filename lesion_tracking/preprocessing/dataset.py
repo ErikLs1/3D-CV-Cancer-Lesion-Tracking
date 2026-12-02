@@ -1,14 +1,41 @@
 """
-    Everything related to dataset, what is used and splitting.
+    The lesion table: which lesions are used, their points from the dataset CSVs, and the train / val / test split.
 """
 
-
 import json
+from enum import Enum
 
 import pandas as pd
 
-from ..configuration import EXCLUDED_PATIENTS, INPUTS_DIR, SPLIT_FILE, CSVCol
+from ..configuration import EXCLUDED_PATIENTS, INPUTS_DIR, SPLIT_FILE
 from ..helpers import distance_to_scan_edge_mm, get_ct_scan_path, parse_coordinate
+
+
+class DatasetColumn(str, Enum):
+    """
+        Column names in the dataset's per-patient lesion CSV files.
+            pid               patient id
+            lesion_id         lesion number (also its label in the lesion masks)
+            lesion_type       organ of the lesion
+            img_id_bl         which baseline scan of the patient
+            img_id_fu         which follow-up scan
+            cog_bl            lesion centre in the baseline scan
+            cog_fu            lesion centre in the follow-up scan (the answer)
+            cog_propagated    the dataset's registration of cog_bl into the follow-up (comparison only)
+            topology_class    we only use "UNCHANGED" (no split / merge / new / gone)
+            linking_unclear   "True" if the baseline - follow-up link is unsure (such lesions are skipped)
+    """
+    PATIENT = "pid"
+    LESION_ID = "lesion_id"
+    ORGAN = "lesion_type"
+    IMG_BL = "img_id_bl"
+    IMG_FU = "img_id_fu"
+    COG_BL = "cog_bl"
+    COG_FU = "cog_fu"
+    COG_PROPAGATED = "cog_propagated"
+    TOPOLOGY = "topology_class"
+    LINKING_UNCLEAR = "linking_unclear"
+
 
 def read_split(path=SPLIT_FILE):
     """{patient id: "train", "val" or "test"} from the split file (accepts several spellings of the split names).
@@ -29,16 +56,17 @@ def read_split(path=SPLIT_FILE):
 
 def is_usable(r, organs):
     """Only lesions that did not split / merge / appear / disappear, with a clear link, of the wanted organs."""
-    if r.get(CSVCol.TOPOLOGY) != "UNCHANGED":
+    if r.get(DatasetColumn.TOPOLOGY) != "UNCHANGED":
         return False
-    if str(r.get(CSVCol.LINKING_UNCLEAR)).lower() == "true":
+    if str(r.get(DatasetColumn.LINKING_UNCLEAR)).lower() == "true":
         return False
-    return not organs or r.get(CSVCol.ORGAN) in organs
+    return not organs or r.get(DatasetColumn.ORGAN) in organs
 
 def collect_lesions(organs=None):
     """
-        One row per usable lesion: patient, split, scan ids and the three points (numpy voxel index):
-        bl (baseline centre), prop (start point in the follow-up) and fu (true follow-up centre).
+        One row per usable lesion: patient, split, scan ids and three points (numpy voxel index):
+        bl (baseline centre), fu (true follow-up centre) and official_reg (the dataset's registration of bl into the
+        follow-up; comparison only, never a model input).
     """
     split_of = read_split()
     rows = []
@@ -50,19 +78,19 @@ def collect_lesions(organs=None):
         for _, r in pd.read_csv(csv_path).iterrows():
             if not is_usable(r, organs):
                 continue
-            bl = parse_coordinate(r[CSVCol.COG_BL])
-            fu = parse_coordinate(r[CSVCol.COG_FU])
-            official_reg = parse_coordinate(r[CSVCol.COG_PROPAGATED])
+            bl = parse_coordinate(r[DatasetColumn.COG_BL])
+            fu = parse_coordinate(r[DatasetColumn.COG_FU])
+            official_reg = parse_coordinate(r[DatasetColumn.COG_PROPAGATED])
             if bl is None or fu is None or official_reg is None:
                 continue
 
             rows.append({
                 "pid": pid,
-                "lesion_id": int(r[CSVCol.LESION_ID]),
-                "organ": r.get(CSVCol.ORGAN, ""),
+                "lesion_id": int(r[DatasetColumn.LESION_ID]),
+                "organ": r.get(DatasetColumn.ORGAN, ""),
                 "split": split_of[pid],
-                "img_bl": int(float(r.get(CSVCol.IMG_BL, 0))),
-                "img_fu": int(float(r[CSVCol.IMG_FU])),
+                "img_bl": int(float(r.get(DatasetColumn.IMG_BL, 0))),
+                "img_fu": int(float(r[DatasetColumn.IMG_FU])),
                 "bl": bl,
                 "fu": fu,
                 "official_reg": official_reg,

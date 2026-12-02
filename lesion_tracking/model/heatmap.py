@@ -1,7 +1,7 @@
 """
-    The trained part of the model, a small head that turns the follow-up features and 
-    the template similarity maps intor a heatmap of where the lesion center is.
-    Basically asks - For every single pixel in this feature map, how likely is it that the target feature or point is here?
+    The trained part of the model: a small head that turns the follow-up features, the template similarity maps, the
+    distance to the start point and the detector map into a heatmap of where the lesion centre is. For every 2 mm cell
+    it answers: how likely is it that the lesion centre is here?
 """
 # https://arxiv.org/html/2611.01400v1
 
@@ -10,30 +10,17 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
  
-from ..configuration import CELL_MM, INPUT_SIZE, OUT_SIZE, REFINE_CELLS
-from .fusion import cell_centres_grid, distance_channel, fuse_levels, fusion_layers
+from ..configuration import CELL_MM, OUT_SIZE, REFINE_CELLS
+from .fusion import distance_channel, fuse_levels, fusion_layers
+from .grid import cell_centres_grid, cell_grid, to_cells, to_voxels
 
-
-def to_cells(points):
-    """1 mm voxel coordinates -> heatmap cell coordinates."""
-    return (points - 0.5) / (INPUT_SIZE / OUT_SIZE)
- 
-def to_voxels(cells):
-    """Heatmap cell coordinates -> 1 mm voxel coordinates."""
-    return cells * (INPUT_SIZE / OUT_SIZE) + 0.5
- 
-def cell_grid(device):
-    """(48, 48, 48, 3): the cell coordinates of every heatmap cell."""
-    axis = torch.arange(OUT_SIZE, dtype=torch.float32, device=device)
-    return torch.stack(torch.meshgrid(axis, axis, axis, indexing="ij"), -1)
 
 class HeatmapHead(nn.Module):
     """
         Per level: [follow-up features + template similarity map] -> 1x1 conv -> 48^3 grid (2 mm cells) -> summed.
         One extra input channel: distance from the start point, so the model can learn to prefer nearby positions
         when the match is ambiguous (e.g. liver). Two 3x3x3 convs -> one score per cell = heatmap logits.
-        lesion_map=True (experiment): one more channel, a 0/1 map of where follow-up lesions are (share of each 2 mm
-        cell inside a lesion). Comes from the true masks for now (upper bound of a lesion detector).
+        lesion_map=True: one more channel, the lesion detector's probability map (mean over each 2 mm cell).
     """
 
     def __init__(self, width=32, dropout=0.1, lesion_map=False):
@@ -49,9 +36,9 @@ class HeatmapHead(nn.Module):
         )
         self.register_buffer("heatmap_grid", cell_centres_grid())
 
-    def forward(self, fu_feats, sims, registration_voxel, lesion_map=None):
+    def forward(self, fu_feats, sims, start_voxel, lesion_map=None):
         fused = fuse_levels(self.reduce, fu_feats, sims)
-        channels = [fused, distance_channel(self.heatmap_grid, registration_voxel, like=fused)]
+        channels = [fused, distance_channel(self.heatmap_grid, start_voxel, like=fused)]
         if self.uses_lesion_map:
             if lesion_map is None:
                 raise ValueError("This model needs a lesion map (config 'lesion_map')")
@@ -70,7 +57,7 @@ def target_distribution(target, sigma_mm, fu_mask=None, mask_weight=0.0):
         mask_weight > 0: the Gaussian is multiplied by the follow-up lesion mask, so the target puts (almost) no
         probability on cells outside the lesion. The model then learns "the peak must lie INSIDE the lesion",
         which is what the hit rate measures. A plain Gaussian also rewards points just beside a small lesion.
-          0   -> plain Gaussian (old behaviour)
+          0   -> plain Gaussian
           1   -> Gaussian x mask: zero target outside the lesion
           0.5 -> cells outside the lesion keep half of their Gaussian value
         A lesion too small to cover any cell keeps the plain Gaussian.

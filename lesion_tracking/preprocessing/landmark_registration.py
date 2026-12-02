@@ -1,9 +1,10 @@
 """
-    Landmark registration tells us where is the baseline lesion is roughly located in the follow-up scan
+    Landmark registration: a rough first guess of where the baseline lesion is in the follow-up scan.
 
-    1. Take the organs found in both scans and their centeres are the landmarks.
-    2. Fir a transform that moves the baseline centres onto the follow-up centres.
-    3. Move the baseline lesion center with transform. The result is the start point for fu or the center of the fu crop the model searches in.
+    1. The organs found in both scans are the landmarks; their centres are compared.
+    2. Fit a transform that moves the baseline centres onto the follow-up centres.
+    3. Move the baseline lesion centre with this transform. The result is the landmark start point: uniGradICON
+       (registration.py) starts from it, and it is the fallback where uniGradICON fails.
 
     Organ-specific start point (settings["start_method"] == "host_organ"):
     if the lesion sits inside a trusted organ (settings["host_organs"]) that is found in both scans, we skip steps 2-3
@@ -58,11 +59,10 @@ def apply_transform(A, points):
 
 def robust_transform(src, dst, kind, weights, settings):
     """Fit, drop landmarks that disagree with the others (a moved organ, a bad segmentation), refit.
-    Returns the transform and which landmarks it was fitted on."""
+    Returns the transform."""
     keep = np.ones(len(src), dtype=bool)
     for _ in range(3):
         A = fit_transform(src[keep], dst[keep], kind, weights[keep])
-        used = keep
 
         miss_mm = np.linalg.norm(apply_transform(A, src) - dst, axis=1)      # how far each landmark misses
         limit_mm = max(settings["outlier_mm"], 3 * np.median(miss_mm[keep]))
@@ -73,7 +73,7 @@ def robust_transform(src, dst, kind, weights, settings):
         if too_few_left or nothing_changed:
             break
         keep = new_keep
-    return A, used
+    return A
 
 def nearby_weights(centres, lesion_mm, settings):
     """Weight of every landmark: 1 at the lesion, smaller further away (Gaussian of width local_sigma_mm).
@@ -88,16 +88,13 @@ def nearby_weights(centres, lesion_mm, settings):
         weights = np.ones(len(centres))
     return weights
 
-def estimate_start_point(row, settings, details=None):
+def estimate_start_point(row, settings):
     """Follow-up start point (numpy voxel index) for one lesion.
     Also returns the number of landmarks, the organ the lesion sits in (None if none) and which method was used:
         "host_organ"  - moved together with its own organ (only in host_organ mode)
         "affine"      - many landmarks: affine transform, nearby landmarks count more
         "translation" - a few landmarks: shift only
-        "none"        - no landmarks: same scanner mm as in the baseline
-    With local registration "+local" is added (or why it was rejected).
-    details: optional dict. If local registration runs, it gets the point before refinement ("pre_start"), what the
-    registration found (match before/after, shift in mm, voxel spacing) and its status."""
+        "none"        - no landmarks: same scanner mm as in the baseline"""
     organs, bl_centres, fu_centres = matched_landmarks(row.pid, row.img_bl, row.img_fu, settings)
     lesion_mm = voxel_to_mm(get_ct_scan_path(row.pid, "BL", row.img_bl), row.bl)
     n = len(organs)
@@ -118,43 +115,20 @@ def estimate_start_point(row, settings, details=None):
         start_mm = lesion_mm
         method = "none"
     elif n < settings["min_landmarks"]:
-        A, _ = robust_transform(bl_centres, fu_centres, "translation", np.ones(n), settings)
+        A = robust_transform(bl_centres, fu_centres, "translation", np.ones(n), settings)
         start_mm = apply_transform(A, lesion_mm)[0]
         method = "translation"
     else:
         start_mm = affine_start(bl_centres, fu_centres, lesion_mm, settings)
         method = "affine"
 
-    fu_ct = get_ct_scan_path(row.pid, "FU", row.img_fu)
-    local = settings.get("local")
-    if not (local and (not local["only_host_organ"] or use_host) and host not in local.get("skip_organs", [])):
-        return mm_to_voxel(fu_ct, start_mm), n, host, method
-
-    # Refine the point by aligning the CT around the lesion (see local_registration.py)
-    from .local_registration import refine_start        # imported here: SimpleITK is only needed when used
-    pre = mm_to_voxel(fu_ct, start_mm)
-    found = {"pre_start": np.asarray(pre, dtype=float).tolist()}
-    start_voxel, status = refine_start(row, pre, host, local, found)
-    found["status"] = status
-    if details is not None:
-        details.update(found)
-    method += "+local" if status == "local" else f" ({status})"
-    return start_voxel, n, host, method
+    return mm_to_voxel(get_ct_scan_path(row.pid, "FU", row.img_fu), start_mm), n, host, method
 
 def affine_start(bl_centres, fu_centres, lesion_mm, settings):
     """Whole-body landmark fit (nearby landmarks count more) applied to the lesion, scanner mm."""
     weights = nearby_weights(bl_centres, lesion_mm, settings)
-    A, _ = robust_transform(bl_centres, fu_centres, "affine", weights, settings)
+    A = robust_transform(bl_centres, fu_centres, "affine", weights, settings)
     return apply_transform(A, lesion_mm)[0]
-
-def pre_local_start(details, start):
-    """Start point before local registration, from the saved details (also from multi-start caches, main-5).
-    Falls back to `start` if local registration did not run."""
-    if not details:
-        return np.asarray(start, dtype=float)
-    if "candidates" in details:
-        details = details["candidates"][0]
-    return np.asarray(details.get("pre_start", start), dtype=float)
 
 def needed_scans(*tables):
     """All CT scans (baseline and follow-up) used by the lesions in these tables."""
@@ -166,40 +140,46 @@ def needed_scans(*tables):
     return sorted(scans)
 
 
-def add_start_points(table, settings, desc="start points", column="start", cache_file=None):
-    """Add a column (default 'start') with our follow-up start point (numpy voxel index), and the columns
+def cached_entry(entry):
+    """A start_points.json entry -> (landmark start point, landmarks, host organ, method).
+    Entries saved before local registration was removed (2026-11-30) hold the refined point plus its details; their
+    landmark point is the details' "pre_start" (the point uniGradICON was started from) and "+local" (or why it was
+    rejected) is cut from the method."""
+    start, n, host, method, *rest = entry
+    details = rest[0] if rest else None
+    if details:
+        start = details["pre_start"]
+        method = method.split("+")[0].split(" (")[0]
+    return np.array(start), n, host, method
+
+
+def add_start_points(table, settings, cache_file):
+    """Add the columns
+        'start'              - our landmark start point in the follow-up (numpy voxel index)
         'landmarks'          - number of landmarks found in both scans
         'host_organ'         - TotalSegmentator label of the organ the lesion sits in (None if none)
-        '<column>_method'    - how the start point was made, e.g. 'start_method' (see estimate_start_point)
-        '<column>_local'     - local registration details (point before refinement, match before/after, shift),
-                               None if it did not run; lets other acceptance rules be tried without re-running
+        'start_method'       - how the start point was made (see estimate_start_point)
     The first time a scan is used, its landmarks are computed from the mask (~1 s) and saved next to it.
 
-    cache_file: optional JSON file. Lesions already in it are read from it, new ones are computed and added.
-    Use the crop cache folder's file: the crops are cut around these points, so they must stay the same between
-    runs (local registration gives a slightly different point every time it is run)."""
-    cached = json.loads(cache_file.read_text()) if cache_file is not None and cache_file.exists() else {}
+    cache_file: JSON file. Lesions already in it are read from it, new ones are computed and added."""
+    cached = json.loads(cache_file.read_text()) if cache_file.exists() else {}
 
     # one patient after the other, so each patient's scans are read from disk only once (load_NIfTI_volume cache)
     results = {}
-    for row in tqdm(table.sort_values("pid").itertuples(), total=len(table), desc=desc):
+    for row in tqdm(table.sort_values("pid").itertuples(), total=len(table), desc="start points"):
         key = f"{row.pid}_{row.lesion_id}"
         if key in cached:
-            start, n, host, method, *rest = cached[key]          # older caches have no details (4 entries)
-            results[row.Index] = (np.array(start), n, host, method, rest[0] if rest else None)
+            results[row.Index] = cached_entry(cached[key])
         else:
-            details = {}
-            start, n, host, method = estimate_start_point(row, settings, details)
-            results[row.Index] = (start, n, host, method, details or None)
-            cached[key] = [np.asarray(start).tolist(), n, host, method, details or None]
+            start, n, host, method = estimate_start_point(row, settings)
+            results[row.Index] = (start, n, host, method)
+            cached[key] = [np.asarray(start).tolist(), n, host, method]
 
-    if cache_file is not None:
-        cache_file.write_text(json.dumps(cached))
-    point, n, host, method, details = (pd.Series([results[i][k] for i in table.index], index=table.index,
-                                                 dtype=object) for k in range(5))
+    cache_file.write_text(json.dumps(cached))
+    point, n, host, method = (pd.Series([results[i][k] for i in table.index], index=table.index, dtype=object)
+                              for k in range(4))
 
-    table[column] = point
+    table["start"] = point
     table["landmarks"] = n.astype(int)
     table["host_organ"] = host
-    table[f"{column}_method"] = method.astype(str)
-    table[f"{column}_local"] = details      # local registration details (dict) or None
+    table["start_method"] = method.astype(str)

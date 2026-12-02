@@ -45,7 +45,7 @@ class CropDataset(torch.utils.data.Dataset):
     def __init__(self, table, train, config):
         self.table = table.reset_index(drop=True)
         self.train = train
-        self.config = config            # uses "max_shift_mm" and "lesion_map"
+        self.config = config
  
     def __len__(self):
         return len(self.table)
@@ -73,13 +73,13 @@ class CropDataset(torch.utils.data.Dataset):
             CropKey.BL_MASK: torch.from_numpy(crop[CropKey.BL_MASK].astype(np.float32)),
             CropKey.FU_CT: torch.from_numpy(fu_ct),
             CropKey.FU_LAB: torch.from_numpy(fu_lab.astype(np.int64)),
-            CropKey.FU_MASK: torch.from_numpy(fu_lab == self.table.lesion_id[i]),   # only this lesion (for the loss)
-            CropKey.TARGET: torch.from_numpy((target - start).astype(np.float32)),     # in input voxels (1 mm)
+            CropKey.FU_MASK: torch.from_numpy(fu_lab == self.table.lesion_id[i]),
+            CropKey.TARGET: torch.from_numpy((target - start).astype(np.float32)),
             CropKey.INDEX: i,
             CropKey.START_VOXEL: torch.from_numpy(start_voxel),
         }
         lesion_map = self.config.get("lesion_map")
-        if lesion_map:                                                  # the detector's lesion probability (0..1)
+        if lesion_map:
             item[CropKey.LESION_MAP] = torch.from_numpy(
                 np.ascontiguousarray(load_map(lesion_map["maps"], self.table.file[i])[window]))
         return item
@@ -125,7 +125,7 @@ def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0):
         for b, i in enumerate(batch[CropKey.INDEX].tolist()):
             lesion_id = int(table.lesion_id[i])
             voxel = tuple(np.clip(np.rint(preds[b]).astype(int), 0, INPUT_SIZE - 1))
-            label = int(batch[CropKey.FU_LAB][b][voxel])        # which lesion the prediction landed in (0 = none)
+            label = int(batch[CropKey.FU_LAB][b][voxel])
             err = (preds[b] - targets[b]) * VOXEL_MM
             rows.append({
                 "lesion": f"{table.pid[i]}_{lesion_id}",

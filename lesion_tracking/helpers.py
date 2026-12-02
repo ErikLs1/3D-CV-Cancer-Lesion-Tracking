@@ -31,7 +31,7 @@ def get_segmented_images_path(pid, phase, img_id):
 @lru_cache(maxsize=None)
 def get_NIfTI_file_header(path):
     """
-    Read only the NIfTI header (https://brainder.org/2012/09/23/the-nifti-file-format/).
+    Read only the NIfTI header.
     Returns: shape (voxels), voxel size (mm per axis), affine (voxel index -> scanner mm).
     """
     img = nib.load(str(path))
@@ -72,13 +72,7 @@ def distance_to_scan_edge_mm(path, index):
 
 
 
-# Errors and metrics
-def error_mm(table, column):
-    """Per lesion and per axis: offset (mm) between a follow-up point column of `table` and the true centre."""
-    spacing = [get_NIfTI_file_header(get_ct_scan_path(r.pid, "FU", r.img_fu))[1] for r in table.itertuples()]
-    return np.stack([(point - r.fu) * sp for point, r, sp in zip(table[column], table.itertuples(), spacing)])
-
-
+# Metrics
 def cpm(errors, mm):
     """Share of lesions (%) whose error is at most `mm`."""
     return 100 * (np.asarray(errors) <= mm).mean()
@@ -94,7 +88,7 @@ def run_on_gpus(jobs, gpus, total, progress, desc, poll_s):
     import multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor, wait
 
-    pool = ProcessPoolExecutor(gpus, mp_context=mp.get_context("spawn"))     # CUDA cannot be used after fork
+    pool = ProcessPoolExecutor(gpus, mp_context=mp.get_context("spawn"))
     try:
         with tqdm(total=total, desc=desc) as bar:
             for start in range(0, len(jobs), gpus):
@@ -106,7 +100,7 @@ def run_on_gpus(jobs, gpus, total, progress, desc, poll_s):
                     if len(finished) == len(wave):
                         break
                 for future in wave:
-                    future.result()                     # raise a job's error here
+                    future.result()
     except BaseException:
         for process in list(pool._processes.values()):
             process.terminate()

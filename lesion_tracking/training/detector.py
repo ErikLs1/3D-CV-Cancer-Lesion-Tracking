@@ -33,7 +33,7 @@ from ..helpers import run_on_gpus
 from ..model.encoder import build_unet
 from ..preprocessing.normalisation import normalise
 
-WINDOW = (slice(STORED_MARGIN, STORED_MARGIN + INPUT_SIZE),) * 3     # the 96^3 window the heatmap head sees
+WINDOW = (slice(STORED_MARGIN, STORED_MARGIN + INPUT_SIZE),) * 3
 
 
 def detector_dir(settings, crop_dir):
@@ -97,7 +97,7 @@ def lesion_index(files, cache):
                          "lesion_mm": diameter_mm(len(inside))})
     index = pd.DataFrame(rows, columns=["file", "label", "z", "y", "x", "lesion_mm"])
     cache.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache.with_suffix(f".{np.random.randint(1 << 30)}.tmp")       # several fold processes may write it at once
+    tmp = cache.with_suffix(f".{np.random.randint(1 << 30)}.tmp")
     index.to_csv(tmp, index=False)
     tmp.replace(cache)
     return index
@@ -166,7 +166,7 @@ def loss_fn(logits, labels, lesion_weight):
     return bce + dice + lesion_weight * lesion_recall_loss(prob, labels)
 
 
-FLIPS = [dims for n in range(4) for dims in itertools.combinations((2, 3, 4), n)]   # all 8 mirror images
+FLIPS = [dims for n in range(4) for dims in itertools.combinations((2, 3, 4), n)]
 
 
 @torch.no_grad()

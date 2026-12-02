@@ -12,12 +12,12 @@ Bigger write-ups: [start_point_analysis.md](start_point_analysis.md) (local regi
 The organ masks only decide the landmark / host-organ point, which is where uniGradICON's follow-up cube is centred.
 Landmark start point from both mask sets (2026-12-01, train + val, 2141 lesions; no retraining):
 
-| Landmark start | Median mm | Within 10 mm % | Within 16 mm % |
-|---|---|---|---|
-| All, 1.5 mm (kept) | 6.6 | 68.4 | 85.1 |
-| All, fast | 6.5 | 68.8 | 85.8 |
-| Val, 1.5 mm (kept) | 10.3 | 47.3 | 76.4 |
-| Val, fast | 10.0 | 50.0 | 78.6 |
+| Landmark start     | Median mm | Within 10 mm % | Within 16 mm % |
+| ------------------ | --------- | -------------- | -------------- |
+| All, 1.5 mm (kept) | 6.6       | 68.4           | 85.1           |
+| All, fast          | 6.5       | 68.8           | 85.8           |
+| Val, 1.5 mm (kept) | 10.3      | 47.3           | 76.4           |
+| Val, fast          | 10.0      | 50.0           | 78.6           |
 
 - The two points are a median 0.68 mm apart. 349 lesions (16.3 %) moved more than 2 mm, and the start method changed
   for 56.
@@ -31,11 +31,11 @@ Landmark start point from both mask sets (2026-12-01, train + val, 2141 lesions;
 The follow-up cube was centred on the first pass result, and the pass was run again (network only, no instance
 optimisation). main-10, all 2135 lesions:
 
-| | First pass (kept) | + second pass |
-|---|---|---|
-| Within 10 mm % (all) | 88.5 | 87.0 |
-| Median mm (all) | 2.2 | 2.8 |
-| Within 10 mm % (val) | 76.4 | 72.5 |
+|                      | First pass (kept) | + second pass |
+| -------------------- | ----------------- | ------------- |
+| Within 10 mm % (all) | 88.5              | 87.0          |
+| Median mm (all)      | 2.2               | 2.8           |
+| Within 10 mm % (val) | 76.4              | 72.5          |
 
 - 25 lesions crossed into 10 mm, 58 were pushed out.
 - Misses > 16 mm went from 0 to only 2.4 % within 10 mm. They are not half-finished moves that a second pass completes:
@@ -47,9 +47,9 @@ One registration per scan pair over the whole body: the scans were lined up head
 profiles, at ~3 × 3 × 6 mm voxels. main-20, all 2135 lesions, 1 h on 6 GPUs:
 
 | Within 10 mm % | Cube around the lesion (kept) | Whole scan | Landmarks + local registration |
-|---|---|---|---|
-| Train | 89.7 | 81.7 | 81.7 |
-| Val | 76.4 | 66.5 | 63.7 |
+| -------------- | ----------------------------- | ---------- | ------------------------------ |
+| Train          | 89.7                          | 81.7       | 81.7                           |
+| Val            | 76.4                          | 66.5       | 63.7                           |
 
 - Far misses (> 16 mm, train): median 21.0 → 21.5 mm, so no rescue.
 - Best of both per lesion (oracle): only +1.4 train / +3.8 val, and there is no way to pick the better one.
@@ -59,11 +59,11 @@ profiles, at ~3 × 3 × 6 mm voxels. main-20, all 2135 lesions, 1 h on 6 GPUs:
 
 MIC-DKFZ's pretrained tracker: the baseline mask is tracked into the follow-up (fold 0). main-17, 182 val lesions:
 
-| | Hit % |
-|---|---|
-| Our model at the time (main-9) | 72.0 |
-| LesionLocator alone | 47.3 |
-| LesionLocator first, else our model | 60.4 |
+|                                           | Hit %                        |
+| ----------------------------------------- | ---------------------------- |
+| Our model at the time (main-9)            | 72.0                         |
+| LesionLocator alone                       | 47.3                         |
+| LesionLocator first, else our model       | 60.4                         |
 | Our point snapped onto its mask (≤ 10 mm) | 73.1 (CI -2.9..+6.4 = noise) |
 
 - Its mask was on the right lesion only 52 % of the time.
@@ -76,11 +76,11 @@ MIC-DKFZ's pretrained tracker: the baseline mask is tracked into the follow-up (
 The predicted point is the heatmap peak refined by the weighted mean of the cells around it. Head cross-validation on
 1953 training lesions (2026-11-23; the CV code was removed on 2026-11-30, it is in commit `dd6af6e`):
 
-| Cells around the peak | Window | Hit % |
-|---|---|---|
-| 0 (peak only) | 1 cell | 79.4 |
-| **1 (kept)** | 3 × 3 × 3, about ± 2 mm | **83.8** |
-| 3 | 7 × 7 × 7, about ± 6 mm | 82.4 |
+| Cells around the peak | Window                  | Hit %    |
+| --------------------- | ----------------------- | -------- |
+| 0 (peak only)         | 1 cell                  | 79.4     |
+| **1 (kept)**          | 3 × 3 × 3, about ± 2 mm | **83.8** |
+| 3                     | 7 × 7 × 7, about ± 6 mm | 82.4     |
 
 3 → 1: +1.4 (CI 0.5..2.3). Wider windows pull the point off small lesions.
 

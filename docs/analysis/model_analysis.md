@@ -18,26 +18,26 @@ of them gets a distance channel of zeros. Paired patient bootstrap, B vs A.
 ### 1. Turning it off in the trained model: it collapses
 
 | Distance channel at inference | Hit % | Median mm | CPM@10 % | Wrong lesion % |
-|---|---|---|---|---|
-| As trained (final model) | 84.6 | 1.8 | 86.8 | 3.8 |
-| Zero | 54.4 | 6.8 | 52.7 | 19.8 |
-| × 0.25 | 80.8 | 1.8 | 79.7 | 7.7 |
-| × 0.50 | 85.2 | 1.5 | 83.0 | 4.9 |
-| × 0.75 | 85.2 | 1.5 | 86.3 | 3.3 |
+| ----------------------------- | ----- | --------- | -------- | -------------- |
+| As trained (final model)      | 84.6  | 1.8       | 86.8     | 3.8            |
+| Zero                          | 54.4  | 6.8       | 52.7     | 19.8           |
+| × 0.25                        | 80.8  | 1.8       | 79.7     | 7.7            |
+| × 0.50                        | 85.2  | 1.5       | 83.0     | 4.9            |
+| × 0.75                        | 85.2  | 1.5       | 86.3     | 3.3            |
 
 Hit -30.2 points (CI -38.0..-20.8). This only shows that the trained head relies on the channel heavily. It does not
 show whether a head trained without it would be worse. The retraining test answers that.
 
 ### 2. Retrained without it: worse
 
-| Metric | With distance | Without (zeros) | Difference (95 % CI) |
-|---|---|---|---|
-| Hit % | 84.1 | 83.0 | -1.1 (-5.4..2.7) |
-| Median error mm | 1.75 | 2.56 | +0.81 (CI excludes 0) |
-| CPM@5 % | 76.4 | 69.2 | -7.1 |
-| CPM@10 % | 86.8 | 82.4 | -4.4 (-9.1..0.0) |
-| CPM@20 % | 92.9 | 89.6 | -3.3 |
-| Wrong lesion % | 3.8 | 4.9 | +1.1 |
+| Metric          | With distance | Without (zeros) | Difference (95 % CI)  |
+| --------------- | ------------- | --------------- | --------------------- |
+| Hit %           | 84.1          | 83.0            | -1.1 (-5.4..2.7)      |
+| Median error mm | 1.75          | 2.56            | +0.81 (CI excludes 0) |
+| CPM@5 %         | 76.4          | 69.2            | -7.1                  |
+| CPM@10 %        | 86.8          | 82.4            | -4.4 (-9.1..0.0)      |
+| CPM@20 %        | 92.9          | 89.6            | -3.3                  |
+| Wrong lesion %  | 3.8           | 4.9             | +1.1                  |
 
 - Without the channel the prediction is less precise. The median error is 0.8 mm larger (CI excludes 0), CPM@5 drops
   by 7 points, and CPM@10 drops by 4.4 points (CI borderline at 0).
@@ -49,11 +49,11 @@ show whether a head trained without it would be worse. The retraining test answe
 Hit % by the start point's true error (retrained heads):
 
 | Start error | Lesions | With distance | Without | Difference |
-|---|---|---|---|---|
-| ≤ 5 mm | 109 | 95.4 | 92.7 | -2.8 |
-| 5–10 mm | 30 | 86.7 | 76.7 | -10.0 |
-| 10–20 mm | 27 | 77.8 | 81.5 | +3.7 |
-| > 20 mm | 16 | 12.5 | 31.3 | +18.8 |
+| ----------- | ------- | ------------- | ------- | ---------- |
+| ≤ 5 mm      | 109     | 95.4          | 92.7    | -2.8       |
+| 5–10 mm     | 30      | 86.7          | 76.7    | -10.0      |
+| 10–20 mm    | 27      | 77.8          | 81.5    | +3.7       |
+| > 20 mm     | 16      | 12.5          | 31.3    | +18.8      |
 
 - When the start point is good (≤ 10 mm, 139 of 182 val lesions), the prior helps. When it is far off (> 20 mm), the
   prior pulls the prediction toward the wrong place.
@@ -85,13 +85,13 @@ z-scored with their mean and std (an "intensity fingerprint" computed from the t
 
 main-24 (2026-11-07) compared them with everything else the same (150 training lesions, the main-20 setup):
 
-| Validation | scan_zscore (main-20) | nnunet_ct (main-24) |
-|---|---|---|
-| Hit % | 58.2 | 57.1 |
-| Within 5 mm % | 41.8 | 45.1 |
-| Within 10 mm % | 69.8 | 65.4 |
-| Within 20 mm % | 88.5 | 85.2 |
-| Liver hit % | 32.5 | 30.0 |
+| Validation     | scan_zscore (main-20) | nnunet_ct (main-24) |
+| -------------- | --------------------- | ------------------- |
+| Hit %          | 58.2                  | 57.1                |
+| Within 5 mm %  | 41.8                  | 45.1                |
+| Within 10 mm % | 69.8                  | 65.4                |
+| Within 20 mm % | 88.5                  | 85.2                |
+| Liver hit %    | 32.5                  | 30.0                |
 
 - `nnunet_ct` was never better, apart from within 5 mm. It also didn't help liver, where the model was weakest, so the
   liver problem was not about intensity scaling.

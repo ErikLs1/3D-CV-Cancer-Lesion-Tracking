@@ -13,10 +13,10 @@ lesions, other lesions masked out and a maximum correction of 25 mm.
 
 Before uniGradICON it was the biggest start point improvement:
 
-| v1 → v2 | Median mm | Within 10 mm % | Within 16 mm % |
-|---|---|---|---|
-| Train + val, 2128 lesions | 6.6 → 4.4 | 68.8 → 80.4 | 85.5 → 89.8 |
-| Val, 182 lesions | 10.3 → 7.1 | 47.3 → 63.7 | 76.4 → 78.6 |
+| v1 → v2                   | Median mm  | Within 10 mm % | Within 16 mm % |
+| ------------------------- | ---------- | -------------- | -------------- |
+| Train + val, 2128 lesions | 6.6 → 4.4  | 68.8 → 80.4    | 85.5 → 89.8    |
+| Val, 182 lesions          | 10.3 → 7.1 | 47.3 → 63.7    | 76.4 → 78.6    |
 
 The model gained too: on the same 150 training lesions, hit went from 60.4 % (main-34, v1 start) to 63.2 % (main-35, v2 start).
 
@@ -32,12 +32,12 @@ The model gained too: on the same 150 training lesions, hit went from 60.4 % (ma
 3. **The fallback was almost never used.** The saved notebook outputs (main-21 to main-49, all with the same
    uniGradICON cache) show this:
 
-   | Split | Lesions | uniGradICON failed (v2 point used) |
-   |---|---|---|
-   | Train | 1959 | 2 |
-   | Val | 182 | 0 |
-   | Test | 276 | 2 |
-   | **All** | **2417** | **4 (0.17 %)** |
+   | Split   | Lesions  | uniGradICON failed (v2 point used) |
+   | ------- | -------- | ---------------------------------- |
+   | Train   | 1959     | 2                                  |
+   | Val     | 182      | 0                                  |
+   | Test    | 276      | 2                                  |
+   | **All** | **2417** | **4 (0.17 %)**                     |
 
 4. **It used information we do not have at use time.** To leave the lesions out of the match, it read the true baseline
    masks of all lesions. At use time we only get the two CT scans and one click, so a deployed version would have

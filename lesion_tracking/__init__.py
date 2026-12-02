@@ -7,6 +7,6 @@
     preprocessing/      lesion table and split (dataset), TotalSegmentator (segmentation), landmark start point
                         (landmark_registration), uniGradICON start point (registration), crops, CT normalisation
     model/              frozen nnFoundation encoder, template matching, fusion, heatmap grid and head
-    training/           head training, lesion detector, evaluation, sanity checks
+    training/           head training, lesion detector, evaluation
     analysis/           plots
 """

@@ -1,6 +1,5 @@
 """
-    Settings of the final model. Changing a value here changes the results (and usually the cache folders).
-    What was tried and why these values were chosen: docs/analysis/.
+    Settings of the final model. Changing a value here changes the results.
 """
 
 import os
@@ -38,7 +37,7 @@ CENTRE = (INPUT_SIZE - 1) / 2
 STORED_MARGIN = (FU_STORED - INPUT_SIZE) // 2
 CELL_MM = INPUT_SIZE / OUT_SIZE * VOXEL_MM
 
-# Landmark start point (preprocessing/landmark_registration.py): organ centres as landmarks; a lesion inside an organ
+# Landmark start point organ centres as landmarks; a lesion inside an organ
 # moves as much as that organ
 LANDMARK_REGISTRATION = {
     # Which organs count as landmarks

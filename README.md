@@ -14,22 +14,6 @@ Use the public longitudinal CT dataset linked below. Confirm how corresponding l
 
 ## Results
 
-## CT values (Hounsfield units, HU)
-
-The crops are stored in HU.
-
-| Tissue                                 | HU           |
-| -------------------------------------- | ------------ |
-| Air                                    | about -1000  |
-| Lung (aerated)                         | -900 to -500 |
-| Fat                                    | -120 to -60  |
-| Water                                  | 0            |
-| Soft tissue, muscle                    | 20 to 60     |
-| Liver (without contrast)               | 40 to 60     |
-| Blood                                  | 30 to 45     |
-| Organs and vessels with contrast agent | 100 to 300   |
-| Bone                                   | 300 to 2000+ |
-
 ## Crops
 
 Every crop is resampled to 1 mm voxels.

@@ -1,5 +1,9 @@
 """
-    The pretrained nnFoundation encoder, used as a frozen feature extractor.
+    Encoder: turns a CT crop into feature maps that describe what the tissue looks like.
+
+    1. nnFoundation is a large network pretrained on CT (https://arxiv.org/abs/2609.26924).
+    2. We only use its encoder and keep it frozen: it is never trained here.
+    3. The same encoder runs on the baseline crop and on the follow-up crop; we keep 4 of its stages.
 """
 
 import torch
@@ -8,11 +12,11 @@ from dynamic_network_architectures.architectures.unet import ResidualEncoderUNet
 
 
 def build_encoder():
-    """The nnFoundationCNN encoder. (https://arxiv.org/abs/2609.26924)"""
+    """The nnFoundation encoder (untrained)."""
     return build_unet().encoder
 
 def build_unet(num_classes=1):
-    """The whole nnFoundationCNN U-Net (encoder + decoder); the lesion detector trains all of it."""
+    """The whole nnFoundation U-Net (encoder and decoder). The lesion detector is built from it."""
     return ResidualEncoderUNet(
         input_channels=1,
         n_stages=6,
@@ -31,14 +35,10 @@ def build_unet(num_classes=1):
     )
 
 class NNFoundationEncoder(nn.Module):
-    """
-    Frozen nnFoundation encoder that returns the feature maps of the chosen stages (`levels`).
-    It never trains: no gradients, and it stays in eval mode even if a parent calls .train().
-    """
+    """The frozen nnFoundation encoder: returns the feature maps of the stages in `levels`, never trains."""
 
     def __init__(self, levels, ckpt_path, device="cpu", half=False):
-        """half: run the encoder in float16 on the GPU (mixed precision, about 2x faster on a V100). The features are
-        returned as float32, so template matching and the heatmap head are unchanged."""
+        """half=True runs the encoder in float16 on the GPU (about 2x faster). The features are still float32."""
         super().__init__()
         self.half = half
         self.encoder = build_encoder()
@@ -59,7 +59,7 @@ class NNFoundationEncoder(nn.Module):
 
     @torch.no_grad()
     def forward(self, ct):
-        """(B, D, H, W) normalised CT -> [feature map of each level in self.levels], each (B, C, n, n, n)."""
+        """Normalised CT batch (B, D, H, W) to a list with one feature map per level."""
         use_half = self.half and self.device.type == "cuda"
         with torch.autocast(device_type=self.device.type, dtype=torch.float16, enabled=use_half):
             feats = self.encoder(ct[:, None].to(self.device, non_blocking=True))

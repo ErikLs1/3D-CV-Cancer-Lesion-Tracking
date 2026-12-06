@@ -41,7 +41,7 @@ class DatasetColumn(str, Enum):
 
 
 def read_split(path=SPLIT_FILE):
-    """{patient id: "train", "val" or "test"} from the split file (test is optional)."""
+    """Read the split file: {patient id: "train", "val" or "test"}. The test list is optional."""
     with open(path) as f:
         raw = json.load(f)
     raw = raw[0] if isinstance(raw, list) else raw
@@ -58,7 +58,7 @@ def read_split(path=SPLIT_FILE):
 
 
 def is_usable(r, organs):
-    """Only lesions that did not split / merge / appear / disappear, with a clear link, of the wanted organs."""
+    """True if the lesion did not split, merge, appear or disappear, has a clear link and is of a wanted organ."""
     if r.get(DatasetColumn.TOPOLOGY) != "UNCHANGED":
         return False
     if str(r.get(DatasetColumn.LINKING_UNCLEAR)).lower() == "true":
@@ -67,7 +67,10 @@ def is_usable(r, organs):
 
 
 def collect_lesions(organs=None):
-    """One row per usable lesion: patient, split, scan ids, bl and fu centre, official_reg (voxel indices)."""
+    """
+        The lesion table: one row per usable lesion with its patient, split, scans, baseline and follow-up
+        centre and the official registration point (voxel indices).
+    """
     split_of = read_split()
     rows = []
     for csv_path in sorted(INPUTS_DIR.glob("*.csv")):

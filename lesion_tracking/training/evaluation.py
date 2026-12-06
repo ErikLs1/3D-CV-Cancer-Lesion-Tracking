@@ -10,7 +10,7 @@ from .train import evaluate
 
 
 def final_predictions(encoder, model, val_loader, val_set, config):
-    """Per validation lesion: model and start point errors (mm). val_loader must not shuffle."""
+    """Errors (mm) of the model and of the start point for every lesion. The loader must not shuffle."""
     _, final = evaluate(encoder, model, val_loader, val_set, config["sigma_mm"])
     final["improvement_mm"] = final.start_mm - final.model_mm
     return final

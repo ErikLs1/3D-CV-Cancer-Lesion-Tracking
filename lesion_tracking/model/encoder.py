@@ -16,7 +16,7 @@ def build_encoder():
     return build_unet().encoder
 
 def build_unet(num_classes=1):
-    """The whole nnFoundationCNN U-Net (encoder + decoder); the lesion detector trains all of it."""
+    """The whole nnFoundation U-Net (encoder and decoder). The lesion detector is built from it."""
     return ResidualEncoderUNet(
         input_channels=1,
         n_stages=6,
@@ -35,10 +35,10 @@ def build_unet(num_classes=1):
     )
 
 class NNFoundationEncoder(nn.Module):
-    """Frozen nnFoundation encoder: returns the feature maps of the stages in `levels`. Always in eval mode."""
+    """The frozen nnFoundation encoder: returns the feature maps of the stages in `levels`, never trains."""
 
     def __init__(self, levels, ckpt_path, device="cpu", half=False):
-        """half: run in float16 on the GPU (about 2x faster); the features are still returned as float32."""
+        """half=True runs the encoder in float16 on the GPU (about 2x faster). The features are still float32."""
         super().__init__()
         self.half = half
         self.encoder = build_encoder()
@@ -59,7 +59,7 @@ class NNFoundationEncoder(nn.Module):
 
     @torch.no_grad()
     def forward(self, ct):
-        """(B, D, H, W) normalised CT -> [feature map of each level in self.levels], each (B, C, n, n, n)."""
+        """Normalised CT batch (B, D, H, W) to a list with one feature map per level."""
         use_half = self.half and self.device.type == "cuda"
         with torch.autocast(device_type=self.device.type, dtype=torch.float16, enabled=use_half):
             feats = self.encoder(ct[:, None].to(self.device, non_blocking=True))

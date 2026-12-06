@@ -16,24 +16,20 @@ import numpy as np
 from scipy import ndimage
 from tqdm.auto import tqdm
 
-from ..configuration import CROPS_DIR, CSV_OFFSET, FU_STORED, INPUT_SIZE, VOXEL_MM
+from ..configuration import CROPS_DIR, CSV_OFFSET, FU_STORED, INPUT_SIZE, RENAMED_CACHE_FOLDERS, VOXEL_MM
 from ..crop_keys import CropKey
 from ..helpers import get_ct_scan_path, load_NIfTI_volume
 
 
-# You will need to change them so that crops and registration points are taken from correct place.
-RENAMED = {
-    "24afc0f7e5": "2a3829c310",     # START_SETTINGS
-    "3980d755b4": "e0ea922d94",     # CROP_SETTINGS
-}
-
-
 def crop_cache_dir(landmark_settings):
-    """Cache folder for the crops, named by a hash of the start point and crop settings (same settings = same folder)."""
+    """
+        Folder of the crops. Its name is a hash of the start point and crop settings, so the same settings
+        always reuse the same crops.
+    """
     settings = {"landmark_registration": landmark_settings, "voxel_mm": VOXEL_MM, "input_size": INPUT_SIZE,
                 "fu_stored": FU_STORED, "csv_offset": CSV_OFFSET}
     key = hashlib.sha1(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:10]
-    folder = CROPS_DIR / RENAMED.get(key, key)
+    folder = CROPS_DIR / RENAMED_CACHE_FOLDERS.get(key, key)
     folder.mkdir(parents=True, exist_ok=True)
     if not (folder / "settings.json").exists():
         (folder / "settings.json").write_text(json.dumps(settings, indent=2))
@@ -41,22 +37,24 @@ def crop_cache_dir(landmark_settings):
 
 
 def resample_crop(volume, center, spacing, size, order, fill, step_mm=VOXEL_MM):
-    """size^3 values of `volume`, step_mm apart along the scan's own voxel axes, centred on `center` (voxel index).
-    order: 1 = linear, 0 = nearest neighbour. Outside the scan: `fill`."""
+    """
+        Sample a cube of size^3 values from `volume`, step_mm apart, centred on `center` (voxel index).
+        order=1 is linear, order=0 nearest neighbour. Points outside the scan get `fill`.
+    """
     offsets_mm = (np.arange(size) - (size - 1) / 2) * step_mm
     grid = np.meshgrid(*[center[a] + offsets_mm / spacing[a] for a in range(3)], indexing="ij")
     return ndimage.map_coordinates(volume, grid, order=order, mode="constant", cval=fill, output=np.float32)
 
 
 def hu_crop(path, center, size, step_mm=VOXEL_MM):
-    """CT crop in HU (float32, linear interpolation); outside the scan is air (-1024 HU)."""
+    """CT crop in HU (float32). Outside the scan is air (-1024 HU)."""
     raw, slope, inter, spacing = load_NIfTI_volume(path)
     crop = resample_crop(raw, center, spacing, size, order=1, fill=(-1024 - inter) / slope, step_mm=step_mm)
     return crop * slope + inter
 
 
 def ct_crop_hu(path, center, size):
-    """CT crop in HU (int16), the scan's voxel size and [mean, std] HU of the whole scan."""
+    """CT crop in HU (int16), plus the scan's voxel size and the mean and std HU of the whole scan."""
     raw, slope, inter, spacing = load_NIfTI_volume(path)
     crop_hu = np.clip(np.rint(hu_crop(path, center, size)), -1024, 3071).astype(np.int16)
 
@@ -66,7 +64,7 @@ def ct_crop_hu(path, center, size):
 
 
 def label_crop(path, center, size):
-    """Label crop (nearest neighbour, outside the scan = 0)."""
+    """Crop of a label mask (nearest neighbour; outside the scan is 0)."""
     raw, _, _, spacing = load_NIfTI_volume(path)
     return resample_crop(raw, center, spacing, size, order=0, fill=0).astype(np.int16)
 
@@ -115,20 +113,20 @@ def cache_lesion(row, cache_dir):
 
 
 def cache_patient(rows, cache_dir):
-    """All missing lesions of one patient in one process, so each scan is read from disk once."""
+    """Cut all missing lesions of one patient in one process, so each scan is read from disk only once."""
     for row in rows:
         cache_lesion(row, cache_dir)
-    load_NIfTI_volume.cache_clear()          # free the scans before this worker takes the next patient
+    load_NIfTI_volume.cache_clear()
     return len(rows)
 
 
 def cache_lesions(table, cache_dir, desc="crops", workers=1):
     """
-        cache_lesion() for every row (existing files are skipped); adds the columns 'file' and 'target' to `table`.
-        workers > 1: patients in parallel processes (about 2-4 GB RAM each).
+        Cut and save the crops of every lesion in `table`; files that already exist are skipped.
+        Adds the columns 'file' and 'target'. workers > 1 cuts patients in parallel (about 2-4 GB RAM each).
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
-    rows = [SimpleNamespace(**row._asdict()) for row in table.itertuples()]   # plain objects: can go to processes
+    rows = [SimpleNamespace(**row._asdict()) for row in table.itertuples()]
 
     # Missing lesions, grouped by patient
     todo = {}

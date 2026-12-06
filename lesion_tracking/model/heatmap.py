@@ -21,7 +21,10 @@ from .grid import cell_centres_grid, cell_grid, to_cells, to_voxels
 
 
 class HeatmapHead(nn.Module):
-    """Fused features + distance (+ detector map if lesion_map) -> two 3x3x3 convs -> (B, 48, 48, 48) logits."""
+    """
+        Inputs: the fused features, the distance to the start point and (if lesion_map) the detector map.
+        Two 3x3x3 convolutions turn them into one score per 2 mm cell.
+    """
 
     def __init__(self, width=32, dropout=0.1, lesion_map=False):
         super().__init__()
@@ -48,15 +51,15 @@ class HeatmapHead(nn.Module):
 
 # Loss
 def lesion_cells(fu_mask):
-    """(B, 96, 96, 96) 0/1 mask of the lesion -> (B, 48^3): the share of every 2 mm heatmap cell inside the lesion."""
+    """For every 2 mm heatmap cell: the share of its voxels inside the lesion mask."""
     return F.avg_pool3d(fu_mask[:, None].float(), 2).flatten(1)
 
 
 def target_distribution(target, sigma_mm, fu_mask=None, mask_weight=0.0):
     """
-        Target heatmap: a Gaussian around the true centre (target: (B, 3) voxels), summing to 1.
-        mask_weight: 0 = plain Gaussian, 1 = zero outside the lesion mask (a plain Gaussian also rewards points just
-        beside a small lesion). A lesion too small to cover any cell keeps the plain Gaussian.
+        The heatmap the model should learn: a Gaussian around the true lesion centre, summing to 1.
+        mask_weight=1 cuts the Gaussian to the lesion mask, so the peak learns to sit inside the lesion;
+        0 keeps the plain Gaussian. A lesion too small to cover any cell keeps the plain Gaussian.
     """
     t = to_cells(target)[:, None, None, None, :]
     sigma = sigma_mm / CELL_MM
@@ -72,7 +75,7 @@ def target_distribution(target, sigma_mm, fu_mask=None, mask_weight=0.0):
 
 
 def heatmap_loss(logits, target, sigma_mm, fu_mask=None, mask_weight=0.0):
-    """Cross-entropy between softmax(heatmap) and the target distribution -> one value per lesion."""
+    """Cross-entropy between the predicted heatmap and the target heatmap, one value per lesion."""
     target = target.to(logits.device)
     p = target_distribution(target, sigma_mm, fu_mask, mask_weight)
     return -(p * F.log_softmax(logits.flatten(1), 1)).sum(1)
@@ -80,7 +83,10 @@ def heatmap_loss(logits, target, sigma_mm, fu_mask=None, mask_weight=0.0):
 
 # Prediction
 def predict_points(logits, refine_cells=REFINE_CELLS):
-    """Heatmap peak, refined by the weighted mean of the cells within refine_cells of it -> (B, 3) voxels."""
+    """
+        The predicted lesion centre (voxels) of every heatmap: the highest cell, refined by the weighted mean
+        of the cells around it (refine_cells on each side).
+    """
     prob = F.softmax(logits.detach().flatten(1), 1).view_as(logits)
     grid = cell_grid(logits.device)
     points = []

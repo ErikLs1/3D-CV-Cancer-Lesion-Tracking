@@ -22,7 +22,10 @@ from .segmentation import host_organ, landmarks
 
 
 def matched_landmarks(pid, img_bl, img_fu, settings):
-    """Organs found in both scans: organ numbers (N), baseline centres (N, 3) and follow-up centres (N, 3), in mm."""
+    """
+        Organs found in both scans: their numbers and their centres in the baseline and in the follow-up
+        (scanner mm, same order).
+    """
     bl = landmarks(get_segmented_images_path(pid, "BL", img_bl), settings["min_volume_ml"], settings["edge_voxels"])
     fu = landmarks(get_segmented_images_path(pid, "FU", img_fu), settings["min_volume_ml"], settings["edge_voxels"])
 
@@ -41,8 +44,10 @@ def matched_landmarks(pid, img_bl, img_fu, settings):
 
 
 def fit_transform(src, dst, kind, weights):
-    """Weighted least squares, baseline mm -> follow-up mm, as a (4, 3) matrix.
-    kind: 'translation' (shift only) or 'affine' (shift + rotation + scale)."""
+    """
+        Fit a transform that moves the baseline centres onto the follow-up centres (weighted least squares).
+        kind='translation' fits only a shift, 'affine' also rotation and scaling. Returns a (4, 3) matrix.
+    """
     if kind == "translation":
         shift = np.average(dst - src, axis=0, weights=weights)
         return np.vstack([np.eye(3), shift])
@@ -53,14 +58,17 @@ def fit_transform(src, dst, kind, weights):
 
 
 def apply_transform(A, points):
-    """(N, 3) points -> (N, 3) transformed points."""
+    """Move points (N, 3) with the transform."""
     points = np.atleast_2d(points)
     points_1 = np.hstack([points, np.ones((len(points), 1))])
     return points_1 @ A
 
 
 def robust_transform(src, dst, kind, weights, settings):
-    """Fit, drop landmarks that disagree with the others (a moved organ, a bad segmentation), refit."""
+    """
+        Fit the transform, drop the landmarks that disagree with the rest (a moved organ, a bad
+        segmentation) and fit again.
+    """
     keep = np.ones(len(src), dtype=bool)
     for _ in range(3):
         A = fit_transform(src[keep], dst[keep], kind, weights[keep])
@@ -78,7 +86,10 @@ def robust_transform(src, dst, kind, weights, settings):
 
 
 def nearby_weights(centres, lesion_mm, settings):
-    """Weight of every landmark: 1 at the lesion, smaller further away. Too few nearby: all count the same."""
+    """
+        Weight of every landmark: 1 at the lesion, smaller further away.
+        If too few landmarks are near the lesion, all of them count the same.
+    """
     distance_mm = np.linalg.norm(centres - lesion_mm, axis=1)
     weights = np.exp(-distance_mm ** 2 / (2 * settings["local_sigma_mm"] ** 2))
 
@@ -90,7 +101,8 @@ def nearby_weights(centres, lesion_mm, settings):
 
 def estimate_start_point(row, settings):
     """
-        Follow-up start point (voxel index) of one lesion, number of landmarks, host organ (or None) and method:
+        The landmark start point of one lesion (follow-up voxel index). Also returns the number of
+        landmarks, the host organ (or None) and the method used:
             "host_organ"  - moved together with its own organ
             "affine"      - many landmarks: affine fit, nearby landmarks count more
             "translation" - a few landmarks: shift only
@@ -102,7 +114,6 @@ def estimate_start_point(row, settings):
 
     host = host_organ(get_segmented_images_path(row.pid, "BL", row.img_bl), lesion_mm, settings["host_radius_mm"])
 
-    # Trusted organ, found in both scans (so it also passed the size, border and volume change checks)
     use_host = (settings["start_method"] == "host_organ" and host in settings["host_organs"] and host in organs)
 
     if use_host:
@@ -124,7 +135,7 @@ def estimate_start_point(row, settings):
 
 
 def affine_start(bl_centres, fu_centres, lesion_mm, settings):
-    """Whole-body landmark fit (nearby landmarks count more) applied to the lesion, scanner mm."""
+    """Lesion position (scanner mm) from an affine fit of all landmarks, nearby ones counting more."""
     weights = nearby_weights(bl_centres, lesion_mm, settings)
     A = robust_transform(bl_centres, fu_centres, "affine", weights, settings)
     return apply_transform(A, lesion_mm)[0]
@@ -142,8 +153,8 @@ def needed_scans(*tables):
 
 def cached_entry(entry):
     """
-        A start_points.json entry -> (landmark start point, landmarks, host organ, method).
-        Old entries (from before local registration was removed) keep the landmark point in details["pre_start"].
+        Read one entry of start_points.json: start point, number of landmarks, host organ and method.
+        Older entries keep the start point in details["pre_start"].
     """
     start, n, host, method, *rest = entry
     details = rest[0] if rest else None
@@ -155,8 +166,8 @@ def cached_entry(entry):
 
 def add_start_points(table, settings, cache_file):
     """
-        Add the columns 'start' (landmark start point, voxel index), 'landmarks', 'host_organ' and 'start_method'.
-        cache_file: JSON; lesions already in it are read from it, new ones are computed and added.
+        Add the landmark start point of every lesion ('start') and the columns 'landmarks', 'host_organ'
+        and 'start_method'. Results are saved in cache_file, so each lesion is computed only once.
     """
     cached = json.loads(cache_file.read_text()) if cache_file.exists() else {}
 

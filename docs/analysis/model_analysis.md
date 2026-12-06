@@ -1,6 +1,6 @@
 # Model analysis
 
-## Component ablation: what each part adds (2026-12-06)
+## Component ablation: what each part adds
 
 ### Setup
 
@@ -9,15 +9,15 @@ A teammate retrained the head with one part removed at a time and scored it on t
 The random crop shift is compared with its own control run, because without the shift 2 training lesions have no
 valid window (1951 lesions). One seed, no confidence intervals.
 
-| Model                                 | Hit %    | Median mm | Mean mm | CPM@5 %  | CPM@10 % | CPM@20 % |
-| ------------------------------------- | -------- | --------- | ------- | -------- | -------- | -------- |
-| **Full model**                        | **85.2** | **1.7**   | **5.6** | **78.0** | **86.8** | **92.3** |
-| Without detector                      | 70.9     | 3.4       | 7.3     | 61.5     | 78.6     | 91.8     |
-| Without template matching             | 84.1     | 2.1       | 6.1     | 72.0     | 85.7     | 91.2     |
-| Without mask-weighted loss            | 81.9     | 2.2       | 6.1     | 74.7     | 85.2     | 92.3     |
-| Without direct follow-up features     | 84.6     | 1.8       | 5.9     | 76.9     | 86.3     | 92.3     |
-| **Shift control** (1951 lesions)      | **85.2** | **1.8**   | **5.7** | **77.5** | **86.8** | **92.3** |
-| Without random crop shift (1951)      | 83.5     | 1.8       | 5.9     | 74.2     | 85.7     | 92.3     |
+| Model                             | Hit %    | Median mm | Mean mm | CPM@5 %  | CPM@10 % | CPM@20 % |
+| --------------------------------- | -------- | --------- | ------- | -------- | -------- | -------- |
+| **Full model**                    | **85.2** | **1.7**   | **5.6** | **78.0** | **86.8** | **92.3** |
+| Without detector                  | 70.9     | 3.4       | 7.3     | 61.5     | 78.6     | 91.8     |
+| Without template matching         | 84.1     | 2.1       | 6.1     | 72.0     | 85.7     | 91.2     |
+| Without mask-weighted loss        | 81.9     | 2.2       | 6.1     | 74.7     | 85.2     | 92.3     |
+| Without direct follow-up features | 84.6     | 1.8       | 5.9     | 76.9     | 86.3     | 92.3     |
+| **Shift control** (1951 lesions)  | **85.2** | **1.8**   | **5.7** | **77.5** | **86.8** | **92.3** |
+| Without random crop shift (1951)  | 83.5     | 1.8       | 5.9     | 74.2     | 85.7     | 92.3     |
 
 What was removed:
 
@@ -29,13 +29,15 @@ What was removed:
 
 ### What it shows
 
-| Part removed              | Hit      | CPM@5    | Verdict                                       |
-| ------------------------- | -------- | -------- | --------------------------------------------- |
-| Detector                  | -14.3    | -16.5    | by far the most important part                |
-| Mask-weighted loss        | -3.3     | -3.3     | clear gain: the peak lands inside the lesion  |
-| Random crop shift         | -1.7     | -3.3     | small gain                                    |
-| Template matching         | -1.1     | -6.0     | small for hit, clear for precision            |
-| Direct follow-up features | -0.6     | -1.1     | within noise                                  |
+Each part removed, compared with the full model (shift: with its own control run).
+
+| Without                   | Hit       | Median error | Within 5 mm | Verdict                                      |
+| ------------------------- | --------- | ------------ | ----------- | -------------------------------------------- |
+| Detector                  | **-14.3** | **+1.7 mm**  | **-16.5**   | by far the most important part               |
+| Mask-weighted loss        | -3.3      | +0.5 mm      | -3.3        | clear gain: the peak lands inside the lesion |
+| Template matching         | -1.1      | +0.4 mm      | -6.0        | small for hit, clear for precision           |
+| Random crop shift         | -1.7      | 0.0 mm       | -3.3        | small gain                                   |
+| Direct follow-up features | -0.6      | +0.1 mm      | -1.1        | within noise                                 |
 
 - 1 lesion is 0.55 points. Differences of 1-2 points (2-3 lesions) can come from training noise alone: the final
   model (84.6) and this baseline (85.2) differ by 0.6 points with the same setup.
@@ -43,7 +45,7 @@ What was removed:
   and no part of the head fixes them.
 - The distance channel was tested the same way earlier (next section): without it, median +0.8 mm and CPM@10 -4.4.
 
-## Distance channel: kept, removing it makes the model worse (2026-11-28)
+## Distance channel: kept, removing it makes the model worse
 
 ### What it is
 
@@ -126,15 +128,15 @@ Every crop is z-scored with the mean and standard deviation of its whole scan (`
 with the crop). The alternative, `nnunet_ct`, clipped to the 0.5 / 99.5 % HU percentiles of the training lesions and
 z-scored with their mean and std (an "intensity fingerprint" computed from the training crops).
 
-main-24 (2026-11-07) compared them with everything else the same (150 training lesions, the main-20 setup):
+Compared them with everything else the same:
 
-| Validation     | scan_zscore (main-20) | nnunet_ct (main-24) |
-| -------------- | --------------------- | ------------------- |
-| Hit %          | 58.2                  | 57.1                |
-| Within 5 mm %  | 41.8                  | 45.1                |
-| Within 10 mm % | 69.8                  | 65.4                |
-| Within 20 mm % | 88.5                  | 85.2                |
-| Liver hit %    | 32.5                  | 30.0                |
+| Validation     | scan_zscore | nnunet_ct |
+| -------------- | ----------- | --------- |
+| Hit %          | 58.2        | 57.1      |
+| Within 5 mm %  | 41.8        | 45.1      |
+| Within 10 mm % | 69.8        | 65.4      |
+| Within 20 mm % | 88.5        | 85.2      |
+| Liver hit %    | 32.5        | 30.0      |
 
 - `nnunet_ct` was never better, apart from within 5 mm. It also didn't help liver, where the model was weakest, so the
   liver problem was not about intensity scaling.

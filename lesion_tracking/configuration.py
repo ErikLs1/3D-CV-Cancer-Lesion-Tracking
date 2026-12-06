@@ -71,6 +71,9 @@ DEFORMABLE_REGISTRATION = {
     "share_mm": 40,                 # lesions of one scan pair this close share one registration (0 = never)
     "weights": PROJECT / "unigradicon" / "Step_2_final.trch",   # downloaded on first use
 }
+# Kept out of the dict above: every key in it is part of the uniGradICON cache name
+UNIGRADICON_WEIGHTS_URL = ("https://github.com/uncbiag/uniGradICON/releases/download/unigradicon_weights/"
+                           "Step_2_final.trch")
 
 # Lesion detector
 LESION_DETECTOR = {
@@ -96,6 +99,14 @@ LESION_DETECTOR = {
 START_SETTINGS = {**LANDMARK_REGISTRATION, "totalseg": "1.5mm"}
 CROP_SETTINGS = {**START_SETTINGS, "unigradicon": {
     k: DEFORMABLE_REGISTRATION[k] for k in ("roi_mm", "ct_window", "io_iterations", "io_lr")}}
+
+# The final model's cache folders were made before local registration was removed (2026-11-30), so they have older
+# names. Their content is what the current settings make, so the current names point to them. Only needed to reuse
+# our existing caches; a run from scratch works without it.
+RENAMED_CACHE_FOLDERS = {
+    "24afc0f7e5": "2a3829c310",     # START_SETTINGS: landmark start points + uniGradICON results
+    "3980d755b4": "e0ea922d94",     # CROP_SETTINGS: crops (+ the detector folders)
+}
 
 # Patients left out because the dataset lists them as corrupted (https://autopet-iv.grand-challenge.org/dataset/)
 EXCLUDED_PATIENTS = {

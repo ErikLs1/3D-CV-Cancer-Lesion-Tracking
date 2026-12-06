@@ -23,7 +23,7 @@ from ..helpers import load_NIfTI_volume, mm_to_voxel
 
 
 def run_segmentator(scan, ts_cmd, ts_device="gpu", out_dir=TS_DIR):
-    """Segment one CT scan with the full 1.5 mm TotalSegmentator model -> out_dir/<scan name>."""
+    """Segment one CT scan with TotalSegmentator (full 1.5 mm model) and save the organ mask in out_dir."""
     tmp = out_dir / f"tmp_{scan.name}"
     log = out_dir / f"tmp_{scan.name}.log"
     target = out_dir / scan.name
@@ -98,7 +98,10 @@ def distance_to_border(box, shape):
 
 
 def compute_landmarks(mask_path):
-    """Compute {organ number: [x, y, z (centre, scanner mm), volume (ml), border distance (voxels)]}."""
+    """
+        For every organ in a mask: its centre (scanner mm), volume (ml) and distance to the scan border
+        (voxels).
+    """
     img = nib.load(str(mask_path))
     labels = np.asarray(img.dataobj)
     voxel_ml = abs(np.linalg.det(img.affine[:3, :3])) / 1000
@@ -120,7 +123,7 @@ def compute_landmarks(mask_path):
 
 @lru_cache(maxsize=64)
 def landmark_table(mask_path):
-    """compute_landmarks(), saved next to the mask (<scan>.landmarks.json) so it runs once per scan."""
+    """compute_landmarks(), saved next to the mask as <scan>.landmarks.json so it runs only once per scan."""
     stem = mask_path.name.removesuffix(".gz").removesuffix(".nii")       # works for .nii.gz and .nii
     cache = mask_path.with_name(stem + ".landmarks.json")
     if cache.exists():
@@ -135,8 +138,8 @@ def landmark_table(mask_path):
 
 def landmarks(mask_path, min_volume_ml, edge_voxels):
     """
-        Organs we trust as landmarks: {organ number: (centre in scanner mm, volume in ml)}.
-        Organs smaller than min_volume_ml or closer than edge_voxels to the scan border (probably cut off) are left out.
+        The organs we trust as landmarks, with their centre (scanner mm) and volume (ml).
+        Organs that are too small or touch the scan border (probably cut off) are left out.
     """
     trusted = {}
     for organ, (x, y, z, volume_ml, border) in landmark_table(mask_path).items():
@@ -147,17 +150,17 @@ def landmarks(mask_path, min_volume_ml, edge_voxels):
 
 def host_organ(mask_path, lesion_mm, radius_mm):
     """
-        The organ the lesion sits in: the most common organ label within radius_mm of the lesion centre (None if none).
-        A sphere and not the centre voxel, because the lesion itself is often a hole (label 0) in the organ mask.
+        The organ the lesion sits in: the most common organ label within radius_mm of its centre, or None.
+        A sphere and not the centre voxel, because the lesion itself is often a hole in the organ mask.
     """
     labels, _, _, spacing = load_NIfTI_volume(mask_path)
-    centre = mm_to_voxel(mask_path, lesion_mm)              # lesion centre as a voxel index of the mask
+    centre = mm_to_voxel(mask_path, lesion_mm)
 
-    # A box just big enough to hold the sphere (cut at the scan border)
-    reach = np.ceil(radius_mm / spacing).astype(int)        # sphere radius in voxels, per axis
+    # A box just big enough to hold the sphere
+    reach = np.ceil(radius_mm / spacing).astype(int)
     lo = np.maximum(np.round(centre).astype(int) - reach, 0)
     hi = np.minimum(np.round(centre).astype(int) + reach + 1, labels.shape)
-    if np.any(lo >= hi):                                    # the lesion is outside the scan
+    if np.any(lo >= hi):
         return None
     box = labels[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]]
 

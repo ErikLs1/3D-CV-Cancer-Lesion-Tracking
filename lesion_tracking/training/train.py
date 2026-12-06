@@ -26,7 +26,10 @@ from .detector import load_map
 
 # Training windows
 def window_range(target, max_shift_mm):
-    """Per axis: smallest and largest window start that keeps the target >= 2 voxels inside the 96^3 window."""
+    """
+        For each axis: the lowest and highest window start that keeps the target at least 2 voxels inside
+        the 96^3 window.
+    """
     max_shift = int(max_shift_mm / VOXEL_MM)
     lo = np.maximum(np.ceil(target - (INPUT_SIZE - 3)), STORED_MARGIN - max_shift).astype(int)
     hi = np.minimum(np.floor(target - 2), STORED_MARGIN + max_shift).astype(int)
@@ -45,7 +48,10 @@ def inside(target):
 
 
 class CropDataset(torch.utils.data.Dataset):
-    """One item per lesion: baseline crop and follow-up window (shifted at random in training, centred otherwise)."""
+    """
+        One item per lesion: the baseline crop and a 96^3 window of the follow-up crop.
+        In training the window is shifted at random; otherwise it is centred on the start point.
+    """
 
     def __init__(self, table, train, config):
         self.table = table.reset_index(drop=True)
@@ -103,7 +109,7 @@ def make_loader(dataset, config, shuffle=False):
 
 # Model
 def run_model(encoder, model, batch):
-    """Batch -> heatmap logits (B, 48, 48, 48)."""
+    """Run the model on a batch. Returns the heatmap logits (B, 48, 48, 48)."""
     fu_feats = encoder(batch[CropKey.FU_CT])
     sims = template_maps(encoder(batch[CropKey.BL_CT]), fu_feats)
     return model(fu_feats, sims, batch[CropKey.START_VOXEL], batch.get(CropKey.LESION_MAP))
@@ -114,7 +120,7 @@ def run_model(encoder, model, batch):
 def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0):
     """
         Loss and per-lesion errors (mm) of the model and of the start point.
-        The loss only uses lesions whose true centre is inside the window (otherwise there is no target).
+        The loss only uses lesions whose true centre is inside the window.
     """
     model.eval()
     losses, rows = [], []

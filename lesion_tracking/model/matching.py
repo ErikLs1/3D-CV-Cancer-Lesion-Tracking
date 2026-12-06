@@ -17,7 +17,10 @@ from .grid import cell_centres
 
 
 def template_maps(bl_feats, fu_feats):
-    """Per level: cosine similarity of the PATCH^3 baseline template at every follow-up position."""
+    """
+        For every encoder level: how similar each follow-up position is to the baseline template
+        (cosine similarity, averaged over the template).
+    """
     maps = []
     for level, bl, fu in zip(LEVELS, bl_feats, fu_feats):
         B, C, n = bl.shape[:3]
@@ -32,13 +35,19 @@ def template_maps(bl_feats, fu_feats):
 
 
 def template_shift(n):
-    """Voxels between the template's centre cell (n // 2) and the crop centre (47.5); removed in to_output_grid."""
+    """
+        The template's centre cell is not exactly at the crop centre (voxel 47.5).
+        Returns that offset in voxels, so it can be removed again.
+    """
     stride = INPUT_SIZE // n
     return (n // 2 + 0.5) * stride - 0.5 - CENTRE
 
 
 def to_output_grid(sim, shift):
-    """Similarity map -> 48^3 heatmap grid: every cell holds the similarity for "the lesion centre is here"."""
+    """
+        Resample a similarity map onto the 48^3 heatmap grid, so every cell holds the similarity for
+        "the lesion centre is in this cell".
+    """
     n = sim.shape[-1]
     index = (cell_centres(sim.device) + 0.5 + shift) / (INPUT_SIZE / n) - 0.5
     coord = 2 * (index + 0.5) / n - 1

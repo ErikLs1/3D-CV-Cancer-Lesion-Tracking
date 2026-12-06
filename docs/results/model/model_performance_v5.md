@@ -6,7 +6,7 @@
 - main-33 adds two cheap changes: detector map averaged over 8 mirrored inputs (flip TTA), and the final point read out from the 3³ cells around the peak instead of 7³.
 - First model with 5-fold patient cross-validation of the head (OOF on 1953 train lesions) as the main decision measure, because one val run cannot see changes < ~6 points.
 
-## Detector v2 (validation, threshold 0.5)
+## Detector v2 (validation)
 
 |                       | v1          | v2                   |
 | --------------------- | ----------- | -------------------- |
@@ -21,13 +21,11 @@ Validation (182 lesions):
 
 | Method                    | Median mm | Within 10 mm % | Hit % |
 | ------------------------- | --------- | -------------- | ----- |
-| Official registration     | 8.7       | 51.1           | TODO  |
 | Start point v3 alone      | 3.7       | 76.4           | –     |
 | Model v4                  | 2.2       | 83.5           | 80.2  |
 | **Model v5**              | 2.1       | 83.0           | 81.3  |
 | **Model v5 + flips + 3³** | –         | –              | 83.0  |
 
-Cross-validation (OOF, 1953 train lesions): hit 82.4 → 84.3 (flips + 3³).
 
 ## Notes
 

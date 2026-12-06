@@ -134,10 +134,13 @@ def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0):
                                    batch[CropKey.FU_MASK][ok], mask_weight).tolist()
 
         preds = predict_points(logits)
+        start_voxels = batch[CropKey.START_VOXEL].numpy()
         for b, i in enumerate(batch[CropKey.INDEX].tolist()):
             lesion_id = int(table.lesion_id[i])
             voxel = tuple(np.clip(np.rint(preds[b]).astype(int), 0, INPUT_SIZE - 1))
             label = int(batch[CropKey.FU_LAB][b][voxel])
+            start_voxel = tuple(np.clip(np.rint(start_voxels[b]).astype(int), 0, INPUT_SIZE - 1))
+            start_label = int(batch[CropKey.FU_LAB][b][start_voxel])
             err = (preds[b] - targets[b]) * VOXEL_MM
             rows.append({
                 "lesion": f"{table.pid[i]}_{lesion_id}",
@@ -149,6 +152,8 @@ def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0):
                 "err_z_mm": abs(err[2]),
                 "hit": label == lesion_id,
                 "wrong_lesion": label not in (0, lesion_id),
+                "start_hit": start_label == lesion_id,
+                "start_wrong_lesion": start_label not in (0, lesion_id),
                 "pred_x": float(preds[b][0]),
                 "pred_y": float(preds[b][1]),
                 "pred_z": float(preds[b][2]),

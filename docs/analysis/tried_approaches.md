@@ -18,7 +18,8 @@ Landmark start point from both mask sets:
 - The 1.5 mm masks give no better start point;
 - **Kept the 1.5 mm model** only because every cache of the final model (start points, uniGradICON, crops, detector,
   head) was built with it;
-- To improve and speed up model performance the configuration could be switcheched to fast segmentator, winning from each segmentation part x% of time;
+- Switching to the `--fast` model would make segmentation faster without making the start point worse. The time
+  saving was not measured.
 
 ### uniGradICON second pass
 
@@ -80,4 +81,6 @@ The predicted point is the heatmap peak refined by the weighted mean of the cell
 
 ### Detector versions
 
-The detector versions and numbers can be seen in modelt performance md files. Overall it increased the hit rate by 14.3% and within 5 mm by 16.5%.
+The detector versions and their numbers are in the model performance files ([docs/results/model](../results/model)).
+Overall the detector increased the hit rate by 14.3 percentage points and the share within 5 mm by 16.5 points
+(component ablation in [model_analysis.md](model_analysis.md)).

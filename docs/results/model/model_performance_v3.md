@@ -6,7 +6,7 @@
 - Full data, best epoch 5 (early stop at 13), picked on validation.
 - This is the baseline the detector versions are compared against (paired comparisons).
 
-## Results vs official registration (validation, 182 lesions / 26 patients)
+## Results vs official registration (validation)
 
 | Method                     | Median mm | Within 5 mm % | Within 10 mm % | Within 20 mm % | Hit % |
 | -------------------------- | --------- | ------------- | -------------- | -------------- | ----- |

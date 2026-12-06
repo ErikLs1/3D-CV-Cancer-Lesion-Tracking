@@ -12,6 +12,55 @@ Given two CT scans of the same patient and the known location of a lesion in the
 
 Use the public longitudinal CT dataset linked below. Confirm how corresponding lesions across scans are identified, compare with a simple localisation baseline, and evaluate on held-out patients. Agree how to handle lesions that are not visible at follow-up.
 
+# Introduction
+
+## Approach in short
+
+The model gets only the two CT scans and one click on the lesion in the baseline scan. It works in two
+stages (full pipeline in [docs/Architecture.md](docs/Architecture.md)):
+
+1. **Start point** - a first guess of where the lesion is in the follow-up, TotalSegmentator organ landmarks give a
+   rough position, and uniGradICON (a pretrained deformable registration network) refines it and gives us geometrical position.
+2. **Heatmap model** - a crop around the click and a crop around the start point go through a frozen nnFoundation
+   encoder. Template matching, a lesion detector and the distance to the start point are combined by a small trained
+   head into a heatmap. Its peak is the predicted lesion centre.
+
+## Dataset and split
+
+The split is by patient: every patient is in exactly one of train, validation or test.
+
+| Split      | Patients | Lesions | Used for                                                                    |
+| ---------- | -------- | ------- | --------------------------------------------------------------------------- |
+| Train      | 219      | 1953    | training the detector and the heatmap head; 5-fold patient cross-validation |
+| Validation | 26       | 182     | every model decision (settings, best epoch, which parts to keep)            |
+| Test       | 29       | 276     | final evaluation only                                                       |
+
+The training split has 1959 usable lesions; 6 are dropped for training because their start point is at the scan edge
+or no training window can hold their centre.
+
+**How lesions are matched across scans.** The dataset gives every lesion the same id in the baseline and follow-up
+lesion masks and in the per-patient CSV. The CSV also gives the lesion centre in both scans, the
+organ, and how the lesion changed between the scans. The true follow-up centre is the
+answer the model is scored against.
+
+## Which lesions are used
+
+- **Only unchanged lesions**. Lesions that split, merge, appear or disappear are left out, so lesions not visible at follow-up are excluded
+- **Only clear links**: lesions whose baseline - follow-up link the dataset marks as unclear are left out.
+- **7 patients** that the dataset lists as corrupted ([autoPET IV](https://autopet-iv.grand-challenge.org/dataset/)) are left out.
+- The dataset's own registration point is used only as a comparison baseline, never as a model input.
+
+## Evaluation
+
+All errors are measured in millimetres between the predicted point and the true follow-up lesion centre.
+
+| Metric                | Meaning                                                                                            |
+| --------------------- | -------------------------------------------------------------------------------------------------- |
+| Median error          | median distance between the predicted point and the true centre                                    |
+| CPM@k (within k mm)   | share of lesions whose predicted point is at most k mm from the true centre (k = 5, 10, 20)        |
+| Hit                   | the predicted point lies inside the follow-up mask of the right lesion                             |
+| Inside another lesion | the predicted point lies inside the mask of a different lesion (the model picked the wrong lesion) |
+
 # Final model performance
 
 ## Crops
@@ -32,8 +81,31 @@ Use the public longitudinal CT dataset linked below. Confirm how corresponding l
 | Within 5 mm (CPM@5)     | 59.9%            | **77.5%**  | 75.0%             | **79.7%**   |
 | Within 10 mm (CPM@10)   | 76.4%            | **86.8%**  | 88.8%             | 88.8%       |
 | Within 20 mm (CPM@20)   | 91.2%            | **92.9%**  | 96.0%             | 95.7%       |
-| Hit (inside the lesion) | –                | **84.6%**  | –                 | **81.9%**   |
-| Inside another lesion   | –                | 3.8%       | –                 | 3.3%        |
+| Hit (inside the lesion) | 67.0%            | **84.6%**  | 66.3%             | **81.9%**   |
+| Inside another lesion   | 2.2%             | 3.8%       | 0.4%              | 3.3%        |
+
+### Confidence intervals
+
+95% confidence intervals from a patient bootstrap: the patients of a split are resampled with replacement 10,000
+times and the metric is recomputed each time. Patients, not lesions, are resampled because lesions of the same patient
+share the same scans and are not independent. A gain is real when its interval does not include 0.
+
+| Metric                                  | Validation (26 patients) | Test (29 patients)    |
+| --------------------------------------- | ------------------------ | --------------------- |
+| Hit                                     | 84.6% (80.7 – 91.1)      | 81.9% (74.7 – 88.1)   |
+| Hit gain over the start point           | +17.6 (8.5 – 27.7)       | +15.6 (10.6 – 21.1)   |
+| Median error drop (start point → model) | 1.8 mm (0.6 – 2.8)       | 1.2 mm (0.7 – 1.8)    |
+| CPM@5 gain over the start point         | +17.6 (9.4 – 27.5)       | +4.7 (-0.7 – 11.3)    |
+| CPM@10 gain over the start point        | +10.4 (3.7 – 17.4)       | 0.0 (-2.8 – 3.4)      |
+
+- The hit gain is real on both splits: the model puts the point inside the right lesion for about 16-18 more
+  lesions in 100 than the start point alone.
+- The lower median error is real on both splits: the model makes the start point more precise.
+- Validation and test hit overlap, so the 2.7-point difference between them is noise.
+- On test the CPM@5 gain is borderline and the CPM@10 gain is zero. The zero is a balance: of the 31 test lesions
+  whose start point is more than 10 mm off, the model brings 35.5% within 10 mm, but it moves 4.5% of the other
+  245 lesions out of 10 mm. The test start point is already good (88.8% within 10 mm, against 76.4% on validation),
+  so there are fewer misses for the model to fix.
 
 ### By organ (validation)
 
@@ -62,15 +134,61 @@ Use the public longitudinal CT dataset linked below. Confirm how corresponding l
 | CNS                | 2       | 0    | 0     | 992 mm       | 0     | 0      | 0                  |
 | Adrenals           | 1       | 1    | 100   | 5.3 mm       | 0     | 100    | 100                |
 
+- The 2 CNS lesions (one patient) are missed by about 99 cm. The baseline scan covers only the head (22 × 22 × 16 cm),
+  the follow-up the whole body (49 × 49 × 80 cm). No organ is a usable landmark in both scans, so the start point
+  lands outside the follow-up scan and uniGradICON cannot recover. This patient also raises the test mean error to
+  11 mm, which is why the tables report the median.
+
 # Current model drawbacks
 
 ### Start point far off
 
 - 43 of 182 val lesions (24%) have a start point more than 10 mm away. Their hit is only 53.5% (11.6% land inside another lesion), against 94.2% for the rest. So we could conclude that the closer the start point to the true lesion the less likely we have the false prediction. The further that point the more likely we have a false prediction;
 - Test: 31 of 276 lesions (11%) start more than 10 mm away. Their hit is 41.9%, against 86.9% for the rest.
-- The model cannot find lesions far from the start point by itself, so these have to be fixed by the start point.
+- The model still recovers part of them: the start point alone hits only 9.3% (val) and 3.2% (test) of these
+  lesions. But the hit stays far below the rest, so these have to be fixed by a better start point.
 
 ### Soft tissue / skin is the weakest organ on validation
 
 - Hit 73.0%, CPM@10 70.3%, barely better than the start point (67.6%), and 8.1% land inside another lesion.
 - These lesions have no host organ, so the start point is the least accurate there (median 6.3 mm).
+
+# Conclusion
+
+- **The start point alone already beats the official registration.** Landmarks plus uniGradICON bring the start point
+  to a median of 2.5 mm on test (official registration: 4.5 mm), with 88.8% of lesions within 10 mm (77.2%).
+- **The model puts the point inside the lesion far more often than the start point.** Test hit goes from 66.3% to
+  81.9% (gain +15.6, 95% CI 10.6 – 21.1), validation from 67.0% to 84.6%. It also halves the median error (val
+  3.7 → 1.8 mm, test 2.5 → 1.3 mm; the test drop of 1.2 mm has a 95% CI of 0.7 – 1.8 mm).
+- **The lesion detector matters most.** Removing it costs 14.3 hit points on validation. The mask-weighted target
+  (+3.3) and the distance channel also help. Template matching and the random crop shift add a
+  little.
+- **The remaining errors come mostly from the start point.** When the start point is more than 10 mm off, the hit
+  drops to 42-54% (against 87-94% for the rest). On test the share within 10 mm stays the same as for the start point
+  (CPM@10 gain 0.0, 95% CI -2.8 – 3.4): the model rescues part of the far starts but moves a few near ones away.
+  A better start point is where further work should go.
+- **The model's own failure is picking a neighbouring lesion.** It lands inside a different lesion for 3.3% of test
+  lesions, against 0.4% for the start point. A likely cause is the lesion detector: it marks every lesion, not only
+  the tracked one.
+- **Lesions not visible at follow-up are out of scope.** They are excluded from the data, and the model always returns
+  a point. A deployed tool would also need a way to say "this lesion is gone".
+- **Limits of the evidence.** The validation and test sets have 26 and 29 patients, so the test hit is only known to
+  about ± 7 points. Every result comes from one training seed.
+
+# References
+
+- Dataset: longitudinal whole-body CT with tracked lesions, Scientific Data -
+  https://www.nature.com/articles/s41597-026-07466-y
+- autoPET IV challenge (dataset page, list of corrupted cases) - https://autopet-iv.grand-challenge.org/dataset/
+- Wasserthal et al., _TotalSegmentator: Robust Segmentation of 104 Anatomic Structures in CT Images_, Radiology:
+  Artificial Intelligence, 2023 - https://github.com/wasserth/TotalSegmentator
+- Tian et al., _uniGradICON: A Foundation Model for Medical Image Registration_, MICCAI 2024 -
+  https://github.com/uncbiag/uniGradICON
+- nnFoundation, pretrained CT encoder - https://arxiv.org/abs/2609.26924
+- Isensee et al., _nnU-Net: a self-configuring method for deep learning-based biomedical image segmentation_, Nature
+  Methods, 2021 - https://github.com/MIC-DKFZ/dynamic-network-architectures (network code)
+- Template matching idea - https://pubmed.ncbi.nlm.nih.gov/35442886/
+- Heatmap head idea - https://arxiv.org/html/2611.01400v1
+- Rokuss et al., _LesionLocator: Zero-Shot Universal Tumor Segmentation and Tracking in 3D Whole-Body Imaging_,
+  CVPR 2025 (compared, not used) - https://github.com/MIC-DKFZ/LesionLocator
+- Claude (Opus 5.5) and ChatGPT (GPT-6.2) we used for assisstance in writing the implementation and brainstorming the model improvement places. All the final decisions and analysis were done by the authors.

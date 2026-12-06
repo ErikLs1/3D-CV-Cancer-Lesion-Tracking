@@ -1,5 +1,5 @@
 """
-    Pictures: learning curves and example lesions (CT slices with the true, start and predicted point + the heatmap).
+    Plots: learning curves and example lesions (CT slices with the true, start and predicted point, and the heatmap).
 """
 
 import matplotlib.pyplot as plt
@@ -12,6 +12,7 @@ from ..crop_keys import CropKey
 from ..model.grid import to_cells
 from ..model.heatmap import predict_points
 from ..training.train import CropDataset, run_model
+
 
 def plot_learning_curves(log, path):
     """Loss and median error per epoch (log = the table returned by train())."""
@@ -31,6 +32,7 @@ def plot_learning_curves(log, path):
     plt.tight_layout()
     plt.savefig(path, dpi=120)
     plt.show()
+
 
 def plot_lesion(encoder, model, item, result, path):
     """One lesion: slice through the TRUE centre, through the PREDICTED centre, and the heatmap on that slice."""
@@ -66,10 +68,11 @@ def plot_lesion(encoder, model, item, result, path):
     plt.savefig(path, dpi=100)
     plt.show()
 
+
 def plot_examples(encoder, model, val_set, final, config, folder, n=6):
     """plot_lesion() for the first n validation lesions, saved as <folder>/<lesion>.png."""
     dataset = CropDataset(val_set, False, config)
-    model.eval()                                       # no dropout, so the picture matches the numbers in `final`
+    model.eval()
     for i in range(min(n, len(dataset))):
         result = final.iloc[i]
         plot_lesion(encoder, model, dataset[i], result, folder / f"{result.lesion}.png")

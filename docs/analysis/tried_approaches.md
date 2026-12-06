@@ -1,16 +1,11 @@
 # Tried approaches
 
-Settings and ideas that were tested and not kept, with the numbers that decided it. Moved out of
-`lesion_tracking/configuration.py` on 2026-12-01 so the config only describes the final model.
-Bigger write-ups: [start_point_analysis.md](start_point_analysis.md) (local registration) and
-[model_analysis.md](model_analysis.md) (distance channel, CT normalisation).
-
 ## Start point
 
 ### TotalSegmentator: full 1.5 mm model vs `--fast` 3 mm model
 
-The organ masks only decide the landmark / host-organ point, which is where uniGradICON's follow-up cube is centred.
-Landmark start point from both mask sets (2026-12-01, train + val, 2141 lesions; no retraining):
+The organ masks only decide the host-organ point, which is where uniGradICON's follow-up cube is centred.
+Landmark start point from both mask sets:
 
 | Landmark start     | Median mm | Within 10 mm % | Within 16 mm % |
 | ------------------ | --------- | -------------- | -------------- |
@@ -19,12 +14,11 @@ Landmark start point from both mask sets (2026-12-01, train + val, 2141 lesions;
 | Val, 1.5 mm (kept) | 10.3      | 47.3           | 76.4           |
 | Val, fast          | 10.0      | 50.0           | 78.6           |
 
-- The two points are a median 0.68 mm apart. 349 lesions (16.3 %) moved more than 2 mm, and the start method changed
-  for 56.
-- The 1.5 mm masks give no better start point. Whether the final uniGradICON point would change was not checked (it
-  needs a GPU run for the moved lesions).
+- The two points are a median 0.68 mm apart;
+- The 1.5 mm masks give no better start point;
 - **Kept the 1.5 mm model** only because every cache of the final model (start points, uniGradICON, crops, detector,
-  head) was built with it. The `TOTALSEG_FAST` switch was removed; a new project could use the faster `--fast` model.
+  head) was built with it;
+- To improve and speed up model performance the configuration could be switcheched to fast segmentator, winning from each segmentation part x% of time;
 
 ### uniGradICON second pass
 
@@ -86,8 +80,4 @@ The predicted point is the heatmap peak refined by the weighted mean of the cell
 
 ### Detector versions
 
-v1 → v2 (twice as long) → v3 (aimed at small lesions, final). Numbers in
-[model_performance_v4.md](../results/model/model_performance_v4.md),
-[model_performance_v5.md](../results/model/model_performance_v5.md) and
-[model_performance_v6.md](../results/model/model_performance_v6.md). Only v3's settings are kept in the config.
-v3 vs v2 (head CV, 1953 training lesions): hit 84.3 → 88.9 % (+4.6, CI 3.2..6.0).
+The detector versions and numbers can be seen in modelt performance md files. Overall it increased the hit rate by 14.3% and within 5 mm by 16.5%.

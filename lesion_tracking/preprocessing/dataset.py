@@ -1,5 +1,8 @@
 """
-    The lesion table: which lesions are used, their points from the dataset CSVs, and the train / val / test split.
+    Lesion table: the lesions we use, their points from the dataset CSVs and the train / val / test split.
+
+    Only lesions that did not split, merge, appear or disappear, with a clear baseline - follow-up link, are used.
+    The dataset's own registration (cog_propagated) is kept for comparison only, never as a model input.
 """
 
 import json
@@ -38,8 +41,7 @@ class DatasetColumn(str, Enum):
 
 
 def read_split(path=SPLIT_FILE):
-    """{patient id: "train", "val" or "test"} from the split file (accepts several spellings of the split names).
-    train and val must be in the file; test is optional (patients of a test split are only used by the test cell)."""
+    """Read the split file: {patient id: "train", "val" or "test"}. The test list is optional."""
     with open(path) as f:
         raw = json.load(f)
     raw = raw[0] if isinstance(raw, list) else raw
@@ -54,19 +56,20 @@ def read_split(path=SPLIT_FILE):
             split_of[str(pid)[:10]] = split
     return split_of
 
+
 def is_usable(r, organs):
-    """Only lesions that did not split / merge / appear / disappear, with a clear link, of the wanted organs."""
+    """True if the lesion did not split, merge, appear or disappear, has a clear link and is of a wanted organ."""
     if r.get(DatasetColumn.TOPOLOGY) != "UNCHANGED":
         return False
     if str(r.get(DatasetColumn.LINKING_UNCLEAR)).lower() == "true":
         return False
     return not organs or r.get(DatasetColumn.ORGAN) in organs
 
+
 def collect_lesions(organs=None):
     """
-        One row per usable lesion: patient, split, scan ids and three points (numpy voxel index):
-        bl (baseline centre), fu (true follow-up centre) and official_reg (the dataset's registration of bl into the
-        follow-up; comparison only, never a model input).
+        The lesion table: one row per usable lesion with its patient, split, scans, baseline and follow-up
+        centre and the official registration point (voxel indices).
     """
     split_of = read_split()
     rows = []
@@ -97,11 +100,13 @@ def collect_lesions(organs=None):
             })
     return pd.DataFrame(rows)
 
+
 def take(table, n, seed):
     """A random sample of n lesions (None = all), sorted by patient so each scan is read from disk only once."""
     if n is not None:
         table = table.sample(min(n, len(table)), random_state=seed)
     return table.sort_values(["pid", "lesion_id"]).reset_index(drop=True)
+
 
 def add_edge_distance(table):
     """Column 'edge_mm': how far the start point is from the follow-up scan border (negative = outside the scan)."""

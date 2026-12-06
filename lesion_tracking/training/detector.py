@@ -1,18 +1,14 @@
 """
-    Lesion detector (settings: configuration.LESION_DETECTOR): a 3D U-Net that marks every lesion in a follow-up crop, from
-    the CT only.
+    Lesion detector: a 3D U-Net that marks every lesion in the follow-up crop, from the CT only.
+    It answers "where are lesions at all?"; its map is one more input of the heatmap head.
 
-    Why: with a map of where the follow-up lesions are, the heatmap head hits 94.5 % (true masks, main-20) instead of
-    70.3 % (main-9). This detector is meant to make that map without masks. It is trained on the training patients'
-    lesion masks (fu_lab > 0 in the cached crops: all lesions, not only the tracked one); at use time it needs only the
-    follow-up CT.
+    1. Start from the nnFoundation U-Net and train all of it on the training patients' follow-up lesion masks.
+    2. Small lesions (< 10 mm) are drawn more often and get an extra per-lesion loss, so they are not missed.
+    3. A few training patients are held out to pick the best epoch (by lesion F1).
+    4. Maps for training the head come from detectors that never saw that patient, so the head learns from the
+       detector's real mistakes.
 
-    Data: the cached crops (CropKey), so no new preprocessing. Training: random 96^3 patches of the 128^3 follow-up crop,
-    random flips, Dice + BCE loss. A few training patients (tune_share) are held out to pick the best epoch, so the
-    validation patients stay untouched for judging the detector. v3 adds small-lesion sampling, a per-lesion recall
-    loss and picks the epoch by lesion F1 (train_detector).
-    Judging (score_maps): in the 96^3 window the heatmap head sees, per lesion: is the tracked lesion marked, how many
-    marked blobs touch no lesion (false alarms), Dice; per organ and lesion size.
+    The most important part of the model. Without it (validation): hit 85.2 -> 70.9 %.
 """
 
 import hashlib
@@ -37,22 +33,23 @@ WINDOW = (slice(STORED_MARGIN, STORED_MARGIN + INPUT_SIZE),) * 3
 
 
 def detector_dir(settings, crop_dir):
-    """Folder of one detector: named by its settings and the crop folder it was trained on ("name" and "dir" only
-    name the folder, they are not part of the hash)."""
+    """Folder of one detector, named by a hash of its settings and its crop folder."""
     key = {k: v for k, v in settings.items() if k not in ("dir", "name")} | {"crops": Path(crop_dir).name}
     digest = hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:8]
     return Path(settings["dir"]) / f"{settings['name']}_{digest}"
 
 
 def diameter_mm(voxels):
-    """Diameter (mm) of a sphere with the same volume as `voxels` crop voxels."""
+    """Diameter (mm) of a sphere with the same volume as `voxels` voxels."""
     return float((6 * voxels / np.pi) ** (1 / 3)) * VOXEL_MM
 
 
 # Network
 def build_detector(pretrained=True, ckpt_path=CKPT_PATH):
-    """nnFoundation U-Net with one output channel (lesion logit). pretrained: copy every checkpoint tensor whose name
-    and shape match (the encoder and most of the decoder); the rest starts random."""
+    """
+        The nnFoundation U-Net with one output channel (lesion or not).
+        pretrained=True copies every pretrained weight that fits.
+    """
     unet = build_unet(num_classes=1)
     if pretrained:
         weights = torch.load(ckpt_path, map_location="cpu", weights_only=True)["network_weights"]
@@ -66,7 +63,7 @@ def build_detector(pretrained=True, ckpt_path=CKPT_PATH):
 
 # Data
 def load_followup(file):
-    """Normalised follow-up CT (128^3, float32) and the lesion label map (0 = no lesion, else the lesion's number)."""
+    """The normalised follow-up CT and its lesion labels (0 = no lesion) from a crop file."""
     crop = np.load(file)
     ct = normalise(crop[CropKey.FU_CT], crop[CropKey.FU_STATS])
     return ct, crop[CropKey.FU_LAB].astype(np.int16)
@@ -74,9 +71,8 @@ def load_followup(file):
 
 def lesion_index(files, cache):
     """
-        Every lesion in every crop (whole 128^3 crop): file, label, centre (crop voxels), diameter (mm, sphere of the
-        same volume). Read once from the crops and kept in cache (csv); the crops of a run never change (their folder
-        is named by their settings).
+        Table of every lesion in every crop: file, label, centre (voxels) and diameter (mm).
+        Saved in `cache`, so it is computed only once.
     """
     from scipy import ndimage
 
@@ -105,10 +101,9 @@ def lesion_index(files, cache):
 
 class DetectorDataset(torch.utils.data.Dataset):
     """
-        Training: random patch + random flips. Evaluation: the whole 128^3 crop. Returns (CT, lesion labels); labels are
-        the lesion numbers (0 = background), the loss turns them into 0/1 itself.
-        small_centres: per file, centres of its small lesions; with probability small_share the training patch is
-        placed so that one of them (chosen at random) lies inside it, at least `margin` voxels from the patch edge.
+        Follow-up crops for the detector, as (CT, lesion labels).
+        Training: a random patch with random flips; with probability small_share the patch is placed on a
+        small lesion. Evaluation: the whole 128^3 crop.
     """
 
     def __init__(self, files, train, patch=96, small_centres=None, small_share=0.0, margin=8):
@@ -142,9 +137,11 @@ class DetectorDataset(torch.utils.data.Dataset):
 
 
 def lesion_recall_loss(prob, labels, min_voxels=8):
-    """Mean over the lesions in the batch of (1 - soft recall), soft recall = mean probability over the lesion's
-    voxels. Every lesion counts the same however small it is (voxel losses are dominated by big lesions). Pieces of
-    lesions cut by the patch edge smaller than min_voxels are left out."""
+    """
+        For every lesion: 1 - its mean predicted probability, averaged over the lesions, so a small
+        lesion counts as much as a big one. Pieces smaller than min_voxels (cut by the patch edge) are
+        skipped.
+    """
     losses = []
     for p, lab in zip(prob.flatten(1), labels.flatten(1).long()):
         counts = torch.bincount(lab, minlength=1)
@@ -157,8 +154,10 @@ def lesion_recall_loss(prob, labels, min_voxels=8):
 
 
 def loss_fn(logits, labels, lesion_weight):
-    """BCE + soft Dice over the batch (lesions are a tiny share of the voxels, Dice keeps them from being ignored),
-    + lesion_weight * lesion_recall_loss (small lesions count as much as big ones)."""
+    """
+        Detector loss: BCE + soft Dice (lesions are only a tiny share of the voxels)
+        + lesion_weight x lesion_recall_loss.
+    """
     target = (labels > 0).float()
     bce = F.binary_cross_entropy_with_logits(logits, target)
     prob = torch.sigmoid(logits)
@@ -171,8 +170,10 @@ FLIPS = [dims for n in range(4) for dims in itertools.combinations((2, 3, 4), n)
 
 @torch.no_grad()
 def predict_probs(model, ct, device, tta=False):
-    """(B, 1, n, n, n) normalised CT -> lesion probability, same shape (float32, on the CPU).
-    tta: mean over the 8 mirrored inputs (every combination of flipping the 3 axes), 8x slower."""
+    """
+        Lesion probability of every voxel of a normalised CT batch.
+        tta=True averages over the 8 flipped versions of the input (8x slower).
+    """
     model.eval()
     ct = ct.to(device, non_blocking=True)
     total = 0
@@ -187,12 +188,8 @@ def predict_probs(model, ct, device, tta=False):
 @torch.no_grad()
 def tune_scores(model, loader, device, small_mm=10):
     """
-        Held-out crops, inside the 96^3 window, prediction thresholded at 0.5:
-            tune_dice               Dice over all crops (voxels)
-            tune_recall             share of the lesions in the window with at least one marked voxel
-            tune_recall_small       the same for lesions < small_mm (size of the part inside the window)
-            tune_precision          share of marked blobs that touch a lesion
-            tune_f1                 2 PR / (P + R) of the two above
+        Scores on the held-out crops (96^3 window, threshold 0.5): Dice, recall (share of lesions marked, also
+        for small lesions), precision (share of marked blobs on a lesion) and their F1.
     """
     from scipy import ndimage
 
@@ -220,7 +217,7 @@ def tune_scores(model, loader, device, small_mm=10):
             "tune_f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0}
 
 
-SELECT = {"lesion_f1": "tune_f1"}     # settings "select": the held-out score that picks the epoch
+SELECT = {"lesion_f1": "tune_f1"}     # settings "select" -> the held-out score that picks the epoch
 
 
 # Training
@@ -235,14 +232,8 @@ def split_tune(table, share, seed):
 
 def train_detector(train_table, settings, out_dir, device, num_workers=8):
     """
-        Train the detector on the follow-up crops of train_table (cached crop files in its 'file' column) and keep the
-        epoch with the best held-out score (settings "select": lesion F1) as out_dir/detector.pt. Skipped if that file
-        already exists (delete it to retrain).
-        Small lesions (settings "small_mm"): crops with a small lesion are drawn small_crop_weight times as often,
-        and with probability small_patch_share the patch is placed on one of them; "lesion_loss" adds the per-lesion
-        recall loss. detector.pt only appears when training has finished (the best epoch so far is kept in
-        detector.pt.part), so a stopped run starts again instead of loading a half-trained detector.
-        Returns the trained model (eval mode, on device).
+        Train the detector on the follow-up crops of train_table and save the best held-out epoch as
+        out_dir/detector.pt. If that file exists, it is loaded instead. Returns the model in eval mode.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -257,7 +248,6 @@ def train_detector(train_table, settings, out_dir, device, num_workers=8):
     torch.manual_seed(settings["seed"])
     np.random.seed(settings["seed"])
     fit, tune = split_tune(train_table, settings["tune_share"], settings["seed"])
-    # one crop per follow-up scan region is enough, but every lesion has its own crop: use them all (more positions)
     fit_files, tune_files = fit.file.tolist(), tune.drop_duplicates(["pid", "img_fu"]).file.tolist()
     print(f"detector: training on {len(fit_files)} crops ({fit.pid.nunique()} patients), "
           f"picking the epoch on {len(tune_files)} crops ({tune.pid.nunique()} held-out training patients)")
@@ -318,7 +308,7 @@ def train_detector(train_table, settings, out_dir, device, num_workers=8):
 
 
 def load_detector(out_dir, device):
-    """The finished detector out_dir/detector.pt (eval mode, on device)."""
+    """Load the trained detector from out_dir/detector.pt."""
     weights = Path(out_dir) / "detector.pt"
     if not weights.exists():
         raise FileNotFoundError(f"{weights} missing: the detector is not trained yet (detector_maps_for_head)")
@@ -333,19 +323,20 @@ def map_file(maps_dir, crop_file):
 
 
 def maps_folder(root, tta=False):
-    """Where a detector's maps for the head are: root/head_maps, or root/head_maps_tta with flip averaging."""
+    """Folder of the detector maps for the head: root/head_maps, or root/head_maps_tta with flip averaging."""
     return Path(root) / ("head_maps_tta" if tta else "head_maps")
 
 
 def predict_maps(model, table, maps_dir, device, num_workers=8, tta=False):
-    """Lesion probability of every crop in table (128^3, stored as uint8 0..255) -> maps_dir/<crop name>.npz.
-    Crops that already have a map are skipped. tta: mean over the 8 mirrored inputs (predict_probs)."""
+    """
+        Predict and save the lesion probability map of every crop in `table` (uint8 0..255, in maps_dir).
+        Crops that already have a map are skipped.
+    """
     maps_dir = Path(maps_dir)
     maps_dir.mkdir(parents=True, exist_ok=True)
     todo = [f for f in table.file if not map_file(maps_dir, f).exists()]
     loader = torch.utils.data.DataLoader(DetectorDataset(todo, False), batch_size=1, num_workers=num_workers)
-    # loop over the loader itself (not zip(todo, loader)): zip stops before the loader is exhausted, its workers are
-    # then never shut down and later forked processes print "AssertionError: can only test a child process"
+    # loop over the loader itself, not zip(): zip stops early and leaves the loader's workers running
     for i, (ct, _) in enumerate(tqdm(loader, total=len(todo), desc="detector maps" + (" (8 flips)" if tta else ""))):
         f = todo[i]
         prob = predict_probs(model, ct, device, tta)[0, 0].numpy()
@@ -356,17 +347,15 @@ def predict_maps(model, table, maps_dir, device, num_workers=8, tta=False):
 
 
 def load_map(maps_dir, crop_file):
-    """Lesion probability 0..1 of a crop (128^3, float32)."""
+    """Load a crop's lesion probability map (0..1)."""
     return np.load(map_file(maps_dir, crop_file))["prob"].astype(np.float32) / 255
 
 
-# Maps for training the heatmap head
-# The head must learn from maps with the detector's real mistakes. A detector's maps of its OWN training patients are
-# too good (it learned those masks), so every training patient gets its map from a detector trained without that
-# patient: the training patients are split into folds, one detector per fold (out-of-fold maps). Validation maps come
-# from the detector trained on all training patients (det_dir/detector.pt).
+# Maps for training the heatmap head: a detector's maps of its own training patients are too good, so every training
+# patient gets its map from a fold detector that did not see it (out-of-fold). Validation and test maps come from the
+# detector trained on all training patients.
 def patient_folds(pids, n_folds, seed):
-    """n lists of patients (each patient in exactly one)."""
+    """Split the patients into n_folds groups; each patient is in exactly one."""
     patients = np.array(sorted(set(pids)))
     order = np.random.default_rng(seed).permutation(len(patients))
     return [set(patients[part]) for part in np.array_split(order, n_folds)]
@@ -381,9 +370,8 @@ def job_dir(root, job):
 
 def fold_worker(job, gpu, train_table, settings, root, n_folds, num_workers, tta=False):
     """
-        One detector on one GPU. job = fold number: trained on all training patients except the fold's (or loaded, if
-        already trained), then maps the fold's crops into maps_folder(root, tta). job = FULL: trained on all training
-        patients (root/detector.pt).
+        One detector job on one GPU. A fold: train without that fold's patients, then make their maps.
+        FULL: train on all training patients.
     """
     if torch.cuda.is_available():
         torch.cuda.set_device(gpu)
@@ -402,14 +390,10 @@ def fold_worker(job, gpu, train_table, settings, root, n_folds, num_workers, tta
 
 def detector_maps_for_head(train_table, eval_tables, settings, root, n_folds=5, gpus=None, num_workers=4, tta=False):
     """
-        Trains the detectors that are still missing and makes every map the heatmap head needs, all in
-        maps_folder(root, tta) (head_maps, or head_maps_tta with flip averaging):
-          training lesions - out-of-fold: n_folds detectors, each trained without one fifth of the patients
-          eval_tables      - (validation, test, ...) the detector trained on all training patients (root/detector.pt)
-        The full detector and the folds run in parallel, one process per GPU (gpus = how many, None = all visible);
-        with fewer GPUs than detectors they run in waves, the full detector first. Finished detectors are skipped, so
-        running it again continues; a trained fold detector whose maps are missing (e.g. tta=True the first time) only
-        makes them. Returns the maps folder.
+        Train any missing detectors and make every map the head needs, in maps_folder(root, tta):
+        - training lesions: out-of-fold maps, from the fold detector that did not see them
+        - eval_tables (validation, test): maps from the detector trained on all training patients
+        One process per GPU; what is already done is skipped. Returns the maps folder.
     """
     root = Path(root)
     maps = maps_folder(root, tta)
@@ -442,7 +426,7 @@ def detector_maps_for_head(train_table, eval_tables, settings, root, n_folds=5, 
 
 
 def run_folds_parallel(todo, gpus, train_table, settings, root, n_folds, num_workers, tta=False):
-    """Detectors in waves of `gpus` processes, one per GPU. Progress = finished epochs (their log.csv) + maps made."""
+    """Run the detector jobs in waves, one process per GPU. Progress counts finished epochs and maps."""
     maps = maps_folder(root, tta)
     folds = patient_folds(train_table.pid, n_folds, settings["seed"])
     fold_files = [f for k in todo if k != FULL for f in train_table[train_table.pid.isin(folds[k])].file]
@@ -461,13 +445,13 @@ def run_folds_parallel(todo, gpus, train_table, settings, root, n_folds, num_wor
 # Judging
 def score_maps(table, maps_dir, thresholds=(0.3, 0.5, 0.7)):
     """
-        One row per lesion and threshold, inside the 96^3 window the heatmap head sees:
-            found           the tracked lesion has at least one voxel above the threshold
+        One row per lesion and threshold, in the 96^3 window the head sees:
+            found           the tracked lesion has a voxel above the threshold
             covered         share of the tracked lesion's voxels above the threshold
             all_found       share of all lesions in the window that are marked
             false_alarms    marked blobs that touch no lesion
-            dice            Dice of the marked voxels vs all lesions in the window
-            lesion_mm       diameter of the tracked lesion (sphere of the same volume)
+            dice            Dice of the marked voxels vs all lesions
+            lesion_mm       diameter of the tracked lesion
     """
     from scipy import ndimage
 
@@ -495,7 +479,10 @@ def score_maps(table, maps_dir, thresholds=(0.3, 0.5, 0.7)):
 
 
 def detector_summary(scores, threshold):
-    """Per organ (and lesion size) at one threshold: how often the tracked lesion is marked, false alarms per crop."""
+    """
+        score_maps() at one threshold, for all lesions, by lesion size and per organ: how often the tracked
+        lesion is marked and how many false alarms there are.
+    """
     s = scores[scores.threshold == threshold].copy()
     s["size"] = np.where(s.lesion_mm < 10, "lesion < 10 mm", "lesion >= 10 mm")
 

@@ -1,17 +1,24 @@
 """
-    Train the heatmap head
+    Training the heatmap head (the encoder stays frozen).
+
+    1. Each item: the baseline crop and a 96 mm window of the 128 mm follow-up crop.
+    2. Training: the window is shifted at random by up to max_shift_mm, so the head does not trust the start point
+       blindly. Validation: the window is centred on the start point.
+       Without the shift (validation): hit 85.2 -> 83.5 %, within 5 mm 77.5 -> 74.2 %.
+    3. Loss: cross-entropy between the heatmap and the target (heatmap.py).
+    4. After every epoch the head is scored on validation; the epoch with the best hit rate is kept.
 """
 
 import time
- 
+
 import numpy as np
 import pandas as pd
 import torch
- 
+
 from ..configuration import CENTRE, INPUT_SIZE, STORED_MARGIN, VOXEL_MM
 from ..crop_keys import CropKey
-from ..model.heatmap import heatmap_loss, predict_points
 from ..helpers import cpm
+from ..model.heatmap import heatmap_loss, predict_points
 from ..model.matching import template_maps
 from ..preprocessing.normalisation import normalise
 from .detector import load_map
@@ -19,51 +26,54 @@ from .detector import load_map
 
 # Training windows
 def window_range(target, max_shift_mm):
-    """Per axis: smallest and largest window start that keeps the target >= 2 voxels inside the 96^3 window."""
+    """
+        For each axis: the lowest and highest window start that keeps the target at least 2 voxels inside
+        the 96^3 window.
+    """
     max_shift = int(max_shift_mm / VOXEL_MM)
     lo = np.maximum(np.ceil(target - (INPUT_SIZE - 3)), STORED_MARGIN - max_shift).astype(int)
     hi = np.minimum(np.floor(target - 2), STORED_MARGIN + max_shift).astype(int)
     return lo, hi
- 
+
+
 def has_valid_window(target, max_shift_mm):
     """True if at least one training window contains the target."""
     lo, hi = window_range(target, max_shift_mm)
     return bool(np.all(lo <= hi))
- 
+
+
 def inside(target):
     """True if a point (voxels of the 96^3 window) is inside the window."""
     return bool(np.all((target >= 0) & (target <= INPUT_SIZE - 1)))
- 
- 
+
+
 class CropDataset(torch.utils.data.Dataset):
     """
-        One item per lesion: baseline crop (96^3) and a 96^3 window of the stored follow-up crop (128^3).
-        Training: the window is shifted at random (simulated start point error), but always contains the target.
-        Validation: the window is always centred on the start point.
+        One item per lesion: the baseline crop and a 96^3 window of the follow-up crop.
+        In training the window is shifted at random; otherwise it is centred on the start point.
     """
- 
+
     def __init__(self, table, train, config):
         self.table = table.reset_index(drop=True)
         self.train = train
         self.config = config
- 
+
     def __len__(self):
         return len(self.table)
- 
+
     def __getitem__(self, i):
         crop = np.load(self.table.file[i])
         target = crop[CropKey.TARGET]
- 
+
         if self.train:
             lo, hi = window_range(target, self.config["max_shift_mm"])
             start = np.array([torch.randint(int(l), int(h) + 1, (1,)).item() for l, h in zip(lo, hi)])
         else:
             start = np.full(3, STORED_MARGIN)
         window = tuple(slice(s, s + INPUT_SIZE) for s in start)
- 
-        # where the start point is inside the chosen window
+
         start_voxel = (STORED_MARGIN + CENTRE - start).astype(np.float32)
- 
+
         bl_ct = normalise(crop[CropKey.BL_CT], crop[CropKey.BL_STATS])
         fu_ct = normalise(crop[CropKey.FU_CT][window], crop[CropKey.FU_STATS])
         fu_lab = crop[CropKey.FU_LAB][window]
@@ -84,6 +94,7 @@ class CropDataset(torch.utils.data.Dataset):
                 np.ascontiguousarray(load_map(lesion_map["maps"], self.table.file[i])[window]))
         return item
 
+
 def make_loader(dataset, config, shuffle=False):
     """DataLoader for a CropDataset. A shuffled (training) loader also drops the last incomplete batch."""
     return torch.utils.data.DataLoader(
@@ -94,33 +105,34 @@ def make_loader(dataset, config, shuffle=False):
         shuffle=shuffle,
         drop_last=shuffle,
     )
- 
+
+
 # Model
 def run_model(encoder, model, batch):
-    """Batch -> heatmap logits (B, 48, 48, 48). The lesion map is only in the batch when config 'lesion_map' is set."""
+    """Run the model on a batch. Returns the heatmap logits (B, 48, 48, 48)."""
     fu_feats = encoder(batch[CropKey.FU_CT])
     sims = template_maps(encoder(batch[CropKey.BL_CT]), fu_feats)
     return model(fu_feats, sims, batch[CropKey.START_VOXEL], batch.get(CropKey.LESION_MAP))
- 
+
+
 # Evaluation
 @torch.no_grad()
 def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0):
     """
-        Loss and per-lesion errors (mm); the start point is scored on exactly the same lesions.
-        The loss only uses lesions whose true centre is inside the window (otherwise there is no target heatmap).
-        mask_weight: see target_distribution (0 = plain Gaussian).
+        Loss and per-lesion errors (mm) of the model and of the start point.
+        The loss only uses lesions whose true centre is inside the window.
     """
     model.eval()
     losses, rows = [], []
     for batch in loader:
         logits = run_model(encoder, model, batch)
         targets = batch[CropKey.TARGET].numpy()
- 
+
         ok = torch.tensor([inside(t) for t in targets])
         if ok.any():
             losses += heatmap_loss(logits[ok.to(logits.device)], batch[CropKey.TARGET][ok], sigma_mm,
                                    batch[CropKey.FU_MASK][ok], mask_weight).tolist()
- 
+
         preds = predict_points(logits)
         for b, i in enumerate(batch[CropKey.INDEX].tolist()):
             lesion_id = int(table.lesion_id[i])
@@ -137,26 +149,25 @@ def evaluate(encoder, model, loader, table, sigma_mm, mask_weight=0.0):
                 "err_z_mm": abs(err[2]),
                 "hit": label == lesion_id,
                 "wrong_lesion": label not in (0, lesion_id),
-                "pred_x": float(preds[b][0]), 
-                "pred_y": float(preds[b][1]), 
+                "pred_x": float(preds[b][0]),
+                "pred_y": float(preds[b][1]),
                 "pred_z": float(preds[b][2]),
             })
     model.train()
     loss = float(np.mean(losses)) if losses else float("nan")
     return loss, pd.DataFrame(rows)
- 
+
+
 # Training
 def selection_score(row):
-    """
-        Which epoch is 'best': first the hit rate (prediction inside the lesion mask - how we are judged), then the
-        share within 10 mm, then the median error (lower is better) to break ties.
-    """
+    """Best epoch: highest hit rate, then CPM@10, then lowest median error."""
     return (row["val_hit"], row["val_cpm10"], -row["val_median_mm"])
- 
+
+
 def train(encoder, model, train_loader, val_loader, val_set, check_loader, check_set, config, run_dir):
     """
-        Train the heatmap head. After every epoch: evaluate on validation and on a training sample without shift
-        (check_set), write log.csv and keep the best model as best_model.pt in run_dir. Returns the log as a table.
+        Train the head. After every epoch: score validation and a training sample without shift (check_set), write
+        run_dir/log.csv and keep the best epoch as run_dir/best_model.pt. Returns the log.
     """
     optimizer = torch.optim.AdamW(model.parameters(), lr=config["lr"], weight_decay=config["weight_decay"])
     log, best, epochs_without_gain = [], None, 0
@@ -171,7 +182,7 @@ def train(encoder, model, train_loader, val_loader, val_set, check_loader, check
             loss.backward()
             optimizer.step()
             losses.append(loss.item())
- 
+
         check_loss, check_res = evaluate(encoder, model, check_loader, check_set, config["sigma_mm"], mask_weight)
         val_loss, val_res = evaluate(encoder, model, val_loader, val_set, config["sigma_mm"], mask_weight)
         row = {
@@ -188,21 +199,21 @@ def train(encoder, model, train_loader, val_loader, val_set, check_loader, check
         }
         log.append(row)
         pd.DataFrame(log).to_csv(run_dir / "log.csv", index=False)
- 
+
         improved = best is None or selection_score(row) > best
         if improved:
             best, epochs_without_gain = selection_score(row), 0
             torch.save(model.state_dict(), run_dir / "best_model.pt")
         else:
             epochs_without_gain += 1
- 
+
         print(f"epoch {epoch:2d} | loss train {row['train_loss']:.2f} val {val_loss:.2f} | "
               f"val median {row['val_median_mm']:.1f} mm (start {row['start_median_mm']:.1f}) | "
               f"CPM@10 {row['val_cpm10']:.0f}% (start {row['start_cpm10']:.0f}%) | hit {row['val_hit']:.0f}% | "
               f"{time.time() - start:.0f}s" + ("  * best" if improved else ""), flush=True)
- 
+
         if epochs_without_gain >= config["patience"]:
             print(f"early stopping: no improvement for {config['patience']} epochs")
             break
- 
+
     return pd.DataFrame(log)

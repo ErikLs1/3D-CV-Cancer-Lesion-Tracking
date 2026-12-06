@@ -1,0 +1,6 @@
+variant,both_hit,gained,lost,both_missed
+no_detector,127,2,28,25
+no_template,149,4,6,23
+no_mask_loss,147,2,8,25
+no_fu_features,154,0,1,27
+no_shift,151,1,4,26

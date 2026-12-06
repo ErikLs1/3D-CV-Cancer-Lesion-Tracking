@@ -12,8 +12,6 @@ Given two CT scans of the same patient and the known location of a lesion in the
 
 Use the public longitudinal CT dataset linked below. Confirm how corresponding lesions across scans are identified, compare with a simple localisation baseline, and evaluate on held-out patients. Agree how to handle lesions that are not visible at follow-up.
 
-## Results
-
 ## Crops
 
 Every crop is resampled to 1 mm voxels.
@@ -37,7 +35,7 @@ How far the start point is from the true follow-up lesion centre:
 
 Trained on the full training data (1,953 lesions). All choices were made on the validation data (182 lesions, 26 patients) and 5-fold cross-validation; the test data (276 lesions, 29 patients) was held out.
 
-| Metric                  | Val: start point | Val: model            | Test: start point | Test: start model     |
+| Metric                  | Val: start point | Val: model            | Test: start point | Test: model           |
 | ----------------------- | ---------------- | --------------------- | ----------------- | --------------------- |
 | Median error            | 3.7 mm           | **1.8 mm**            | 2.5 mm            | **1.3 mm**            |
 | Within 5 mm (CPM@5)     | 59.9%            | **77.5%**             | 75.0%             | **79.7%**             |
@@ -75,11 +73,30 @@ Trained on the full training data (1,953 lesions). All choices were made on the 
 
 - The 2 CNS lesions (patient af032fbcb0) are both misses, with a start point about 99 cm from the true centre. Their annotations are correct (both centres lie inside their scans and match the lesion masks), so they stay in the test set. Without them the test hit would be ~82.5% (226 / 274).
 
+### What each part adds (validation)
+
+Each row is the head retrained with one part removed ([details](docs/analysis/model_analysis.md)).
+
+| Model                             | Hit       | Median error | CPM@5     | CPM@10    | CPM@20    |
+| --------------------------------- | --------- | ------------ | --------- | --------- | --------- |
+| Full model                        | **85.2%** | **1.7 mm**   | **78.0%** | **86.8%** | **92.3%** |
+| Without detector                  | 70.9%     | 3.4 mm       | 61.5%     | 78.6%     | 91.8%     |
+| Without mask-weighted loss        | 81.9%     | 2.2 mm       | 74.7%     | 85.2%     | 92.3%     |
+| Without template matching         | 84.1%     | 2.1 mm       | 72.0%     | 85.7%     | 91.2%     |
+| Without direct follow-up features | 84.6%     | 1.8 mm       | 76.9%     | 86.3%     | 92.3%     |
+| Shift control (1951 lesions)      | 85.2%     | 1.8 mm       | 77.5%     | 86.8%     | 92.3%     |
+| Without random crop shift (1951)  | 83.5%     | 1.8 mm       | 74.2%     | 85.7%     | 92.3%     |
+
+- The detector is by far the most important part (hit -14.3 points). The mask-weighted loss is next (-3.3).
+- Template matching barely changes the hit but makes the point more precise (CPM@5 -6.0 without it).
+- The random crop shift is compared with its own control, which has 2 fewer training lesions.
+- Differences of 1-2 points (2-3 lesions) can be training noise. No part changes CPM@20: the far misses come from the start point.
+
 # Current model drawbacks
 
 ### Start point far off
 
-- 43 of 182 val lesions (24%) have a start point more than 10 mm away. Their hit is only 53.5% (11.6% land inside another lesion), against 94.2% for the rest. So we could conclude that the closer the start point ot the true leasion the less likely we have the false prediction. The further that point the more likely we have a false prediction;
+- 43 of 182 val lesions (24%) have a start point more than 10 mm away. Their hit is only 53.5% (11.6% land inside another lesion), against 94.2% for the rest. So we could conclude that the closer the start point to the true lesion the less likely we have the false prediction. The further that point the more likely we have a false prediction;
 - Test: 31 of 276 lesions (11%) start more than 10 mm away. Their hit is 41.9%, against 86.9% for the rest.
 - The model cannot find lesions far from the start point by itself, so these have to be fixed by the start point.
 

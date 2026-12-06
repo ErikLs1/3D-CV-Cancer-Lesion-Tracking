@@ -10,6 +10,7 @@ from tqdm.auto import tqdm
 
 from .configuration import CSV_OFFSET, INPUTS_DIR, TARGETS_DIR, TS_DIR
 
+
 # File names
 def nifti_path(path):
     """The .nii.gz path, or the uncompressed .nii next to it if only that exists (some local copies are uncompressed)."""
@@ -27,25 +28,24 @@ def get_segmented_images_path(pid, phase, img_id):
     """TotalSegmentator organ mask of a scan."""
     return nifti_path(TS_DIR / f"{pid}_{phase}_img_{img_id:02d}.nii.gz")
 
+
 # Reading scans
 @lru_cache(maxsize=None)
 def get_NIfTI_file_header(path):
-    """
-    Read only the NIfTI header.
-    Returns: shape (voxels), voxel size (mm per axis), affine (voxel index -> scanner mm).
-    """
+    """Only the NIfTI header: shape (voxels), voxel size (mm per axis), affine (voxel index -> scanner mm)."""
     img = nib.load(str(path))
     return np.array(img.shape[:3]), nib.affines.voxel_sizes(img.affine), img.affine
 
+
 @lru_cache(maxsize=4)
 def load_NIfTI_volume(path):
-    """Voxel data as stored on disk, plus how to turn it into real values: HU = raw * slope + inter.
-    Kept unscaled (usually int16) to save memory; returns (raw, slope, inter, voxel size in mm)."""
+    """(raw, slope, inter, voxel size mm): voxels as stored (usually int16, saves memory); HU = raw * slope + inter."""
     img = nib.load(str(path))
     raw = np.asarray(img.dataobj.get_unscaled())
     slope = img.dataobj.slope if np.isfinite(img.dataobj.slope) else 1.0
     inter = img.dataobj.inter if np.isfinite(img.dataobj.inter) else 0.0
     return raw, slope, inter, nib.affines.voxel_sizes(img.affine)
+
 
 # Coordinates
 def parse_coordinate(value):
@@ -56,9 +56,11 @@ def parse_coordinate(value):
         return None
     return np.array(numbers) - CSV_OFFSET if len(numbers) == 3 else None
 
+
 def voxel_to_mm(path, index):
     """Voxel index in the scan at `path` -> scanner mm."""
     return nib.affines.apply_affine(get_NIfTI_file_header(path)[2], index)
+
 
 def mm_to_voxel(path, point_mm):
     """Scanner mm -> voxel index in the scan at `path` (may be fractional or outside the scan)."""
@@ -71,7 +73,6 @@ def distance_to_scan_edge_mm(path, index):
     return float(np.min(np.minimum(index, shape - 1 - index) * spacing))
 
 
-
 # Metrics
 def cpm(errors, mm):
     """Share of lesions (%) whose error is at most `mm`."""
@@ -81,9 +82,8 @@ def cpm(errors, mm):
 # Running on several GPUs
 def run_on_gpus(jobs, gpus, total, progress, desc, poll_s):
     """
-        Run jobs = [(function, kwargs)], each in its own process, `gpus` at a time (in waves); the i-th job of a wave
-        gets gpu=i. One progress bar: total steps, progress() = steps done so far, read every poll_s seconds.
-        A failed job or a stop in the notebook stops all processes (what they saved so far stays on disk).
+        Run jobs = [(function, kwargs)] in their own processes, `gpus` at a time; the i-th job of a wave gets gpu=i.
+        progress() = steps done so far (read every poll_s seconds). A failed job or a notebook stop ends all of them.
     """
     import multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor, wait

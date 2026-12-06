@@ -1,20 +1,11 @@
 """
-    uniGradICON start point (settings in configuration.DEFORMABLE_REGISTRATION): the point the follow-up crops are centred on.
+    uniGradICON start point - corrects the landmark point with a pretrained deformable registration network.
+    This is the start point the follow-up crops are centred on.
 
-    uniGradICON (https://github.com/uncbiag/uniGradICON) is a pretrained deformable registration network. It can follow
-    non-rigid motion (breathing lungs, liver), and it is not the dataset's official registration, so it may be used as
-    a start point.
-
-    Pipeline, per lesion:
-        1. Cut two cubes of roi_mm (crops.hu_crop, 175^3 voxels = the network's input size, so nothing is resized):
-             baseline cube  - centred on the baseline lesion centre
-             follow-up cube - centred on the landmark start point (landmark_registration.py)
-           Both cubes use the scans' own voxel axes and their centre is the physical point (0, 0, 0).
-        2. uniGradICON registers them (+ io_iterations steps of instance optimisation on this pair).
-        3. The transform maps baseline cube points to follow-up cube points: the lesion centre is pushed through it.
-    Speed: lesions of one scan pair within share_mm of each other share one pair of cubes (centred on their mean), so
-    one registration serves them all; io_iterations (instance optimisation) costs most of the time.
-    Install on the HPC: pip install unigradicon  (check that it does not replace your torch version)
+    1. Cut a 192 mm cube around the lesion in the baseline and around the landmark start point in the follow-up.
+    2. uniGradICON registers the two cubes (+ a few steps of instance optimisation on this pair).
+    3. Move the baseline lesion centre through the deformation.
+    
 """
 
 import contextlib
@@ -58,10 +49,10 @@ def to_itk(array, step_mm):
 
 
 def unigradicon_points(net, bl_ct, fu_ct, bl_voxels, starts, settings):
-    """Follow-up voxel indices of several lesions of one scan pair, from ONE registration.
-    bl_voxels: (k, 3) baseline lesion centres, starts: (k, 3) their follow-up start points (voxel indices).
-    The cubes are centred on the mean of each; the transform is a full deformation field, so every lesion is read
-    out at its own position. Returns points (k, 3), shifts from the start points (k, 3, mm) and a status."""
+    """
+        Follow-up points (k, 3) of k lesions of one scan pair from one registration, their shifts from the start points
+        (k, 3, mm) and a status. bl_voxels, starts: (k, 3) voxel indices; the cubes are centred on their means.
+    """
     from icon_registration.itk_wrapper import register_pair
 
     bl_centre, fu_centre = bl_voxels.mean(0), starts.mean(0)
@@ -73,8 +64,7 @@ def unigradicon_points(net, bl_ct, fu_ct, bl_voxels, starts, settings):
         return starts, np.zeros_like(starts), "failed: empty cube"
     bl, fu = (to_itk(c, step) for c in cubes)
 
-    # register_pair(net, moving, fixed): phi maps fixed (baseline) points to moving (follow-up) points.
-    # The instance optimisation prints its loss every step, so the output is swallowed.
+    # phi maps baseline (fixed) points to follow-up (moving) points; the optimisation's prints are swallowed
     with contextlib.redirect_stdout(io.StringIO()):
         phi, _ = register_pair(net, fu, bl, finetune_steps=settings["io_iterations"] or None,
                                learning_rate=settings["io_lr"])
@@ -90,8 +80,7 @@ def unigradicon_points(net, bl_ct, fu_ct, bl_voxels, starts, settings):
 
 
 def share_groups(rows, share_mm):
-    """Lesions (dicts) of one scan pair, grouped so that every lesion is at most share_mm from its group's first lesion
-    (baseline). Each group is registered once. share_mm 0 = every lesion alone."""
+    """Lesions of one scan pair, grouped: each is at most share_mm from its group's first lesion (0 = each alone)."""
     groups = {}
     for r in rows:
         groups.setdefault((r["pid"], r["img_bl"], r["img_fu"]), []).append(r)
@@ -107,10 +96,10 @@ def share_groups(rows, share_mm):
 
 
 def unigradicon_cache_file(cache_dir, settings):
-    """One cache per settings, inside the crop folder (the follow-up cube is centred on that folder's start points).
-    share_mm is left out of the key: it only changes how lesions are batched, so results with and without sharing
-    go in the same cache (an earlier run without sharing is continued, not restarted). The weights path is left out
-    too: it contains the project folder, so the same results would get another name on another machine."""
+    """
+        One cache file per settings. share_mm (only batching) and the weights path (differs per machine) are not part
+        of its name.
+    """
     key_settings = {k: v for k, v in settings.items() if k not in ("share_mm", "weights")}
     key = hashlib.sha1(json.dumps(key_settings, sort_keys=True, default=str).encode()).hexdigest()[:8]
     return Path(cache_dir) / f"unigradicon_{key}.json"
@@ -128,8 +117,7 @@ def write_json(path, data):
 
 
 def run_groups(groups, settings, part_file, gpu=None, save_every=1, progress=False):
-    """Register every group (list of lesion dicts) on one GPU and save the results in part_file as it goes.
-    Runs in its own process when several GPUs are used (gpu = its index)."""
+    """Register every group on one GPU and save the results in part_file as it goes."""
     import torch
 
     if gpu is not None and torch.cuda.is_available():
@@ -155,8 +143,7 @@ def run_groups(groups, settings, part_file, gpu=None, save_every=1, progress=Fal
 
 
 def split_by_patient(groups, n):
-    """n lists of groups with about the same number of registrations; one patient's groups stay together, so each
-    process reads a patient's scans only once."""
+    """n lists of groups of about the same size; one patient's groups stay together (scans read once)."""
     by_patient = {}
     for g in groups:
         by_patient.setdefault(g[0]["pid"], []).append(g)
@@ -167,13 +154,11 @@ def split_by_patient(groups, n):
 
 
 def add_unigradicon_starts(table, cache_dir, settings):
-    """Add columns 'start_ugi' (follow-up voxel index), 'start_ugi_shift_mm', 'start_ugi_status' and 'start_ugi_group'
-    (how many lesions shared the registration). Needs the 'start' column from add_start_points (the landmark point).
-    The follow-up cube is centred on the landmark point.
-    Nearby lesions of one scan pair share one registration (settings['share_mm']).
-    All visible GPUs are used: with more than one, each GPU gets its own process and its own share of the patients.
-    Results are saved while running (unigradicon_<key>.json, plus .part<i>.json files while a run is going), so
-    running the cell again continues where it stopped, also with a different number of GPUs."""
+    """
+        Add the columns 'start_ugi', 'start_ugi_shift_mm', 'start_ugi_status' and 'start_ugi_group' (lesions sharing
+        the registration). Needs the landmark point in 'start'. Uses all visible GPUs; results are saved while running,
+        so a stopped run continues where it stopped.
+    """
     import torch
 
     cache_file = unigradicon_cache_file(cache_dir, settings)
@@ -218,11 +203,10 @@ def add_unigradicon_starts(table, cache_dir, settings):
 
 
 def use_unigradicon_start(table, start_dir, settings):
-    """Make the uniGradICON point the start point ('start'), the crops are then cut around it.
-    The landmark point is kept in 'start_landmarks' (for comparison) and is used where uniGradICON failed (4 of 2417
-    lesions). start_dir: the landmark start point folder (crop_cache_dir(START_SETTINGS)), where the uniGradICON
-    results are saved; lesions not in them yet are registered first (needs a GPU, see add_unigradicon_starts).
-    Returns the number of lesions that kept the landmark point."""
+    """
+        Make the uniGradICON point the start point ('start'); the landmark point moves to 'start_landmarks' and is kept
+        where uniGradICON failed (4 of 2417 lesions). Returns how many lesions kept it.
+    """
     add_unigradicon_starts(table, start_dir, settings)
     ok = (table.start_ugi_status == "ok").values
     table["start_landmarks"] = table.start

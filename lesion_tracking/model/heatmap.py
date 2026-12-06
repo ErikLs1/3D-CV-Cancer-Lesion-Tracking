@@ -1,27 +1,27 @@
 """
-    The trained part of the model: a small head that turns the follow-up features, the template similarity maps, the
-    distance to the start point and the detector map into a heatmap of where the lesion centre is. For every 2 mm cell
-    it answers: how likely is it that the lesion centre is here?
+    Heatmap head - the trained part of the model. For every 2 mm cell it answers: is the lesion centre here?
+
+    1. Input: the fused features and the distance to the start point (fusion.py), plus the detector map.
+    2. Two 3x3x3 convs -> one score per cell = the heatmap.
+    3. Training target: a Gaussian around the true centre, cut to the follow-up lesion mask, so the peak learns to sit
+       inside the lesion. Without the mask cut (plain Gaussian): hit 85.2 -> 81.9 %.
+    4. Prediction: the highest peak, refined by the weighted mean of the 3^3 cells around it.
+
+    Idea from https://arxiv.org/html/2611.01400v1
 """
-# https://arxiv.org/html/2611.01400v1
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
- 
+
 from ..configuration import CELL_MM, OUT_SIZE, REFINE_CELLS
 from .fusion import distance_channel, fuse_levels, fusion_layers
 from .grid import cell_centres_grid, cell_grid, to_cells, to_voxels
 
 
 class HeatmapHead(nn.Module):
-    """
-        Per level: [follow-up features + template similarity map] -> 1x1 conv -> 48^3 grid (2 mm cells) -> summed.
-        One extra input channel: distance from the start point, so the model can learn to prefer nearby positions
-        when the match is ambiguous (e.g. liver). Two 3x3x3 convs -> one score per cell = heatmap logits.
-        lesion_map=True: one more channel, the lesion detector's probability map (mean over each 2 mm cell).
-    """
+    """Fused features + distance (+ detector map if lesion_map) -> two 3x3x3 convs -> (B, 48, 48, 48) logits."""
 
     def __init__(self, width=32, dropout=0.1, lesion_map=False):
         super().__init__()
@@ -43,24 +43,20 @@ class HeatmapHead(nn.Module):
             if lesion_map is None:
                 raise ValueError("This model needs a lesion map (config 'lesion_map')")
             channels.append(F.avg_pool3d(lesion_map[:, None].to(device=fused.device, dtype=fused.dtype), 2))
-        return self.refine(torch.cat(channels, dim=1))[:, 0]     # (B, 48, 48, 48) logits
+        return self.refine(torch.cat(channels, dim=1))[:, 0]
+
 
 # Loss
 def lesion_cells(fu_mask):
     """(B, 96, 96, 96) 0/1 mask of the lesion -> (B, 48^3): the share of every 2 mm heatmap cell inside the lesion."""
     return F.avg_pool3d(fu_mask[:, None].float(), 2).flatten(1)
 
+
 def target_distribution(target, sigma_mm, fu_mask=None, mask_weight=0.0):
     """
-        Gaussian around the true centre on the heatmap grid, summing to 1. target: (B, 3) in 1 mm voxels.
-
-        mask_weight > 0: the Gaussian is multiplied by the follow-up lesion mask, so the target puts (almost) no
-        probability on cells outside the lesion. The model then learns "the peak must lie INSIDE the lesion",
-        which is what the hit rate measures. A plain Gaussian also rewards points just beside a small lesion.
-          0   -> plain Gaussian
-          1   -> Gaussian x mask: zero target outside the lesion
-          0.5 -> cells outside the lesion keep half of their Gaussian value
-        A lesion too small to cover any cell keeps the plain Gaussian.
+        Target heatmap: a Gaussian around the true centre (target: (B, 3) voxels), summing to 1.
+        mask_weight: 0 = plain Gaussian, 1 = zero outside the lesion mask (a plain Gaussian also rewards points just
+        beside a small lesion). A lesion too small to cover any cell keeps the plain Gaussian.
     """
     t = to_cells(target)[:, None, None, None, :]
     sigma = sigma_mm / CELL_MM
@@ -69,10 +65,11 @@ def target_distribution(target, sigma_mm, fu_mask=None, mask_weight=0.0):
     if fu_mask is not None and mask_weight > 0:
         inside = lesion_cells(fu_mask.to(gauss.device))
         weighted = gauss * ((1 - mask_weight) + mask_weight * inside)
-        covered = weighted.sum(1, keepdim=True) > 1e-6        # False: lesion does not cover the Gaussian at all
+        covered = weighted.sum(1, keepdim=True) > 1e-6
         gauss = torch.where(covered, weighted, gauss)
 
     return gauss / gauss.sum(1, keepdim=True)
+
 
 def heatmap_loss(logits, target, sigma_mm, fu_mask=None, mask_weight=0.0):
     """Cross-entropy between softmax(heatmap) and the target distribution -> one value per lesion."""
@@ -80,13 +77,10 @@ def heatmap_loss(logits, target, sigma_mm, fu_mask=None, mask_weight=0.0):
     p = target_distribution(target, sigma_mm, fu_mask, mask_weight)
     return -(p * F.log_softmax(logits.flatten(1), 1)).sum(1)
 
+
 # Prediction
 def predict_points(logits, refine_cells=REFINE_CELLS):
-    """
-        Heatmap peak, refined by the weighted mean of its neighbourhood -> (B, 3) in 1 mm voxels.
-        refine_cells: cells on each side of the peak (3 -> 7x7x7 cells, about +-6 mm; 0 -> the peak cell only).
-        (Refining below the 2 mm cell size; the full-map mean would be pulled towards other bright spots.)
-    """
+    """Heatmap peak, refined by the weighted mean of the cells within refine_cells of it -> (B, 3) voxels."""
     prob = F.softmax(logits.detach().flatten(1), 1).view_as(logits)
     grid = cell_grid(logits.device)
     points = []

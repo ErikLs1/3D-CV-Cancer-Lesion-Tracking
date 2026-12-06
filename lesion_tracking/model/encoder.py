@@ -1,5 +1,9 @@
 """
-    The pretrained nnFoundation encoder, used as a frozen feature extractor.
+    Encoder: turns a CT crop into feature maps that describe what the tissue looks like.
+
+    1. nnFoundation is a large network pretrained on CT (https://arxiv.org/abs/2609.26924).
+    2. We only use its encoder and keep it frozen: it is never trained here.
+    3. The same encoder runs on the baseline crop and on the follow-up crop; we keep 4 of its stages.
 """
 
 import torch
@@ -8,7 +12,7 @@ from dynamic_network_architectures.architectures.unet import ResidualEncoderUNet
 
 
 def build_encoder():
-    """The nnFoundationCNN encoder. (https://arxiv.org/abs/2609.26924)"""
+    """The nnFoundation encoder (untrained)."""
     return build_unet().encoder
 
 def build_unet(num_classes=1):
@@ -31,14 +35,10 @@ def build_unet(num_classes=1):
     )
 
 class NNFoundationEncoder(nn.Module):
-    """
-    Frozen nnFoundation encoder that returns the feature maps of the chosen stages (`levels`).
-    It never trains: no gradients, and it stays in eval mode even if a parent calls .train().
-    """
+    """Frozen nnFoundation encoder: returns the feature maps of the stages in `levels`. Always in eval mode."""
 
     def __init__(self, levels, ckpt_path, device="cpu", half=False):
-        """half: run the encoder in float16 on the GPU (mixed precision, about 2x faster on a V100). The features are
-        returned as float32, so template matching and the heatmap head are unchanged."""
+        """half: run in float16 on the GPU (about 2x faster); the features are still returned as float32."""
         super().__init__()
         self.half = half
         self.encoder = build_encoder()

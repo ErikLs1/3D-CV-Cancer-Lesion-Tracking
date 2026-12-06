@@ -13,7 +13,7 @@ SPLIT_FILE = PROJECT / "data_split.json"
 RUNS_DIR = PROJECT / "runs"
 CROPS_DIR = PROJECT / "crops"
 
-TS_DIR = PROJECT / "totalseg_1.5mm"    # TotalSegmentator organ masks (full 1.5 mm model)
+TS_DIR = PROJECT / "totalseg_1.5mm"
 
 # Prerequisites (see README.md)
 CKPT_PATH = PROJECT / "nnFoundationCNN" / "checkpoint_final.pth"
@@ -37,8 +37,7 @@ CENTRE = (INPUT_SIZE - 1) / 2
 STORED_MARGIN = (FU_STORED - INPUT_SIZE) // 2
 CELL_MM = INPUT_SIZE / OUT_SIZE * VOXEL_MM
 
-# Landmark start point organ centres as landmarks; a lesion inside an organ
-# moves as much as that organ
+# Landmark start point (preprocessing/landmark_registration.py)
 LANDMARK_REGISTRATION = {
     # Which organs count as landmarks
     "min_volume_ml": 1.0,          # at least this big
@@ -63,9 +62,7 @@ LANDMARK_REGISTRATION = {
     ],
 }
 
-# Deformable registration start point (preprocessing/registration.py): the pretrained uniGradICON network registers a
-# cube around the lesion, started from the landmark point. Changing roi_mm, ct_window or io_* means a new run
-# (~10 h on 4-5 GPUs).
+# uniGradICON start point
 DEFORMABLE_REGISTRATION = {
     "roi_mm": 192,                  # cube size; 175^3 voxels -> 1.1 mm
     "ct_window": [-1000, 1000],     # HU scaled to 0..1 (the window uniGradICON was trained with)
@@ -75,8 +72,7 @@ DEFORMABLE_REGISTRATION = {
     "weights": PROJECT / "unigradicon" / "Step_2_final.trch",   # downloaded on first use
 }
 
-# Lesion detector (training/detector.py): marks every lesion in the follow-up crop; its map is an input of the head.
-# The folder is dir / "<name>_<hash of every other setting>" (v3_ce566380 for the final model).
+# Lesion detector
 LESION_DETECTOR = {
     "name": "v3",                   # folder name prefix (third detector version, aimed at small lesions)
     "dir": PROJECT / "detector",
@@ -96,9 +92,9 @@ LESION_DETECTOR = {
     "select": "lesion_f1",          # best epoch by lesion F1 on the held-out patients
 }
 
-# Cache folders are named by a hash of these (preprocessing/crops.py): start points + uniGradICON results, and crops
+# Cache folders
 START_SETTINGS = {**LANDMARK_REGISTRATION, "totalseg": "1.5mm"}
-CROP_SETTINGS = {**START_SETTINGS, "unigradicon": {   # the key name is part of the crop folder's hash: keep it
+CROP_SETTINGS = {**START_SETTINGS, "unigradicon": {
     k: DEFORMABLE_REGISTRATION[k] for k in ("roi_mm", "ct_window", "io_iterations", "io_lr")}}
 
 # Patients left out because the dataset lists them as corrupted (https://autopet-iv.grand-challenge.org/dataset/)

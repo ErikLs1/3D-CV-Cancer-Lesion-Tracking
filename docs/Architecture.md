@@ -98,4 +98,4 @@ flowchart TB
 
 - **Heatmap head** - turns the combined clues into one heatmap of where the lesion centre
   is likely to be. It is trained with a Gaussian target (sigma 2 mm) cut to the follow-up lesion mask, so the peak
-  learns to sit inside the lesion. The highest peak, refined by the weighted mean of its 3³ neighbourhood, is the final prediction. |
+  learns to sit inside the lesion. The highest peak, refined by the weighted mean of its neighbourhood, is the final prediction.

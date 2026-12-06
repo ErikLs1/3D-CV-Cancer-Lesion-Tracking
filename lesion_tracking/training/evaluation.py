@@ -1,5 +1,5 @@
 """
-    Results of the final model: its predictions on the validation (or test) lesions and the results table per group.
+    Results of the final model: errors per lesion and the results table per group (all, hard cases, organ).
 """
 
 import numpy as np
@@ -8,11 +8,13 @@ import pandas as pd
 from ..helpers import cpm
 from .train import evaluate
 
+
 def final_predictions(encoder, model, val_loader, val_set, config):
     """Per validation lesion: model and start point errors (mm). val_loader must not shuffle."""
     _, final = evaluate(encoder, model, val_loader, val_set, config["sigma_mm"])
     final["improvement_mm"] = final.start_mm - final.model_mm
     return final
+
 
 def summarise(res):
     """One row of the results table for a group of lesions."""
@@ -28,11 +30,13 @@ def summarise(res):
         "model better %": 100 * (res.improvement_mm > 0).mean(),
     })
 
+
 def results_table(final, edge_mm, min_edge_mm):
-    """summarise() for all lesions, the hard ones (start point > 10 mm off, start point at the scan edge) and per organ."""
+    """summarise() for all lesions, by start point error, for start points at the scan edge and per organ."""
     final = final.assign(edge_mm=np.asarray(edge_mm))
     groups = {
         "ALL": final,
+        "start point <= 10 mm off": final[final.start_mm <= 10],
         "start point > 10 mm off": final[final.start_mm > 10],
         f"start point < {min_edge_mm} mm from scan edge": final[final.edge_mm < min_edge_mm],
     }

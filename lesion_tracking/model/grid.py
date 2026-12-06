@@ -1,6 +1,6 @@
 """
-    The heatmap grid: 48^3 cells of 2 mm over the 96^3 window of 1 mm voxels. Cell i holds voxels 2i and 2i + 1, so its
-    centre is at voxel 2i + 0.5.
+    Heatmap grid: 48^3 cells of 2 mm over the 96^3 window of 1 mm voxels.
+    Cell i holds voxels 2i and 2i + 1, so its centre is at voxel 2i + 0.5.
 """
 
 import torch

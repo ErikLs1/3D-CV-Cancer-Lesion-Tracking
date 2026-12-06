@@ -1,5 +1,5 @@
 """
-    CT normalisation: every crop is z-scored with the mean and std of its whole scan ("scan_zscore").
+    CT normalisation: every crop is z-scored with the mean and std of its whole scan.
 """
 
 import numpy as np

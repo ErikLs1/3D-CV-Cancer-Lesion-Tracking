@@ -1,0 +1,24 @@
+{
+  "run_name": "no_template",
+  "seed": 0,
+  "organs": null,
+  "n_train": null,
+  "n_val": null,
+  "min_edge_mm": 10,
+  "epochs": 10,
+  "batch_size": 4,
+  "lr": 0.001,
+  "weight_decay": 0.0001,
+  "dropout": 0.1,
+  "patience": 8,
+  "num_workers": 8,
+  "max_shift_mm": 16,
+  "sigma_mm": 2.0,
+  "mask_weight": 1.0,
+  "normalization": "scan_zscore",
+  "lesion_map": {
+    "maps": "detector/v3_ce566380/head_maps_tta",
+    "detector": "v3",
+    "tta": true
+  }
+}

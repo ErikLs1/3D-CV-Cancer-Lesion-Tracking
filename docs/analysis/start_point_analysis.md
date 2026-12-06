@@ -31,4 +31,4 @@ The model gained too: on the same 150 training lesions, hit went from 60.4 % to 
 4. **It cost a lot of code for those 4 points.** It took its own module (`local_registration.py`, ~190 lines), 15
    settings, the SimpleITK dependency and a `START_FROM` switch, and it was part of the cache folder hash. Run
    multi-threaded it was not repeatable, and single-threaded it was slow.
-5. No effect on the results, which simlified the model and sped it up.
+5. Removing it had no effect on the results, and it simplified the model and sped it up.

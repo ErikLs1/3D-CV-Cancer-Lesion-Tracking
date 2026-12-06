@@ -19,5 +19,3 @@ More false alarms, but the head copes (wrong lesion 3.7 → 2.9 % on CV).
 ## Notes
 
 - Remaining CV misses (217): far > 5 mm 4.4 % of lesions (mostly start > 10 mm), inside another lesion 2.9 %, near and not marked 2.5 %, near and marked 1.3 %.
-- Tried on top, no gain: "stay at start" rule, constellation matching with detector blobs, baseline size / organ checks.
-- Assumptions still to check: the click is at the true lesion centre, uniGradICON share_mm 40 grouping (one click = share_mm 0), mask-free fallback.

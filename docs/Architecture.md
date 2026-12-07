@@ -75,7 +75,7 @@ flowchart TB
   This is the start point the model uses. If it fails, the landmark point is used instead.
 
 - **Crops and normalisation** - now that we have a start point, we cut a box around the lesion in the baseline and a
-  box around the start point in the follow-up, and normalise the CT values. This tells the model: the lesion is probably
+  box around the start point in the follow-up, and normalise the CT values. This tells the model that the lesion is probably
   somewhere in this box. It is not certain, so during training the box is shifted randomly (up to 16 mm), so the model
   learns not to trust the start point blindly.
 
@@ -83,17 +83,16 @@ flowchart TB
   feature maps at several resolutions describing what the tissue looks like. It is one encoder with the same weights, used
   once for the baseline crop and once for the follow-up crop.
 
-- **Lesion detector** - a U-Net (started from the nnFoundation weights, then fully trained on the training patients'
-  follow-up lesion masks) that marks every lesion in the follow-up crop, from the CT only. It answers the question:
+- **Lesion detector** - a U-Net that marks every lesion in the follow-up crop, from the CT only. It answers the question -
   where are lesions at all? Its map is one more input of the heatmap head.
 
 - **Template matching** - slides the features of the baseline lesion and its surroundings over the follow-up features
-  and gives a "looks like our lesion" score at every position. It answers the question: where in the follow-up does it
+  and gives a "looks like our lesion" score at every position. It answers the question - where in the follow-up does it
   look like the baseline lesion? The score is higher where it looks similar and lower elsewhere.
 
 - **Feature fusion and distance channel** - combines the clues for every position: the follow-up features (what is there),
   the similarity map from matching (how much it looks like our lesion), the distance to the start point
-  (where the registration expects it) and the detector map (is there a lesion at all). It answers the question:
+  (where the registration expects it) and the detector map (is there a lesion at all). It answers the question -
   what do all the clues together say about each position? Matching produces one clue, fusion combines all clues.
 
 - **Heatmap head** - turns the combined clues into one heatmap of where the lesion centre

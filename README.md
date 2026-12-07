@@ -12,6 +12,30 @@ Given two CT scans of the same patient and the known location of a lesion in the
 
 Use the public longitudinal CT dataset linked below. Confirm how corresponding lesions across scans are identified, compare with a simple localisation baseline, and evaluate on held-out patients. Agree how to handle lesions that are not visible at follow-up.
 
+# File structure
+
+```
+main.ipynb                     the whole pipeline
+lesion_tracking/
+├── configuration.py           settings of the final model
+├── crop_keys.py               names of the arrays in the cached crops
+├── helpers.py                 reading scans, error metrics, parallelisation
+├── preprocessing/             dataset and split, segmentator, start point,
+│                              normalisation, crops
+├── model/                     encoder, template matching, fusion, heatmap head
+├── training/                  lesion detector, training, evaluation and statistics
+└── analysis/                  learning curves and example lesion plots
+docs/
+├── Architecture.md            full pipeline, step by step
+├── analysis/
+│   ├── start_point_analysis.md   analysis of start point approach selection
+│   ├── model_analysis.md         what each part of the model adds
+│   └── tried_approaches.md       other start point and model options that were researched
+└── results/
+    ├── start_point/           results of each start point version
+    └── model/                 results of each model version
+```
+
 # Introduction
 
 ## Approach in short
@@ -86,9 +110,8 @@ All errors are measured in millimetres between the predicted point and the true 
 
 ### Confidence intervals
 
-95% confidence intervals from a patient bootstrap: the patients of a split are resampled with replacement 10,000
-times and the metric is recomputed each time. Patients, not lesions, are resampled because lesions of the same patient
-share the same scans and are not independent. A gain is real when its interval does not include 0.
+Confidence intervals from a patient bootstrap: the patients are resampled 10,000 times and the
+metric is recomputed each time.
 
 | Metric                                  | Validation (26 patients) | Test (29 patients)  |
 | --------------------------------------- | ------------------------ | ------------------- |
@@ -98,14 +121,8 @@ share the same scans and are not independent. A gain is real when its interval d
 | CPM@5 gain over the start point         | +17.6 (9.4 – 27.5)       | +4.7 (-0.7 – 11.3)  |
 | CPM@10 gain over the start point        | +10.4 (3.7 – 17.4)       | 0.0 (-2.8 – 3.4)    |
 
-- The hit gain is real on both splits: the model puts the point inside the right lesion for about 16-18 more
-  lesions in 100 than the start point alone.
-- The lower median error is real on both splits: the model makes the start point more precise.
-- Validation and test hit overlap, so the 2.7-point difference between them is noise.
-- On test the CPM@5 gain is borderline and the CPM@10 gain is zero. The zero is a balance: of the 31 test lesions
-  whose start point is more than 10 mm off, the model brings 35.5% within 10 mm, but it moves 4.5% of the other
-  245 lesions out of 10 mm. The test start point is already good (88.8% within 10 mm, against 76.4% on validation),
-  so there are fewer misses for the model to fix.
+- The model clearly beats the start point. More hits and a lower median error on both splits.
+- On test the share within 5 and 10 mm barely changes, because the test start point is already good. The model fixes some far start points but moves a few good ones away.
 
 ### By organ (validation)
 
@@ -134,24 +151,28 @@ share the same scans and are not independent. A gain is real when its interval d
 | CNS                | 2       | 0    | 0     | 992 mm       | 0     | 0      | 0                  |
 | Adrenals           | 1       | 1    | 100   | 5.3 mm       | 0     | 100    | 100                |
 
-- The 2 CNS lesions (one patient) are missed by about 99 cm. The baseline scan covers only the head (22 × 22 × 16 cm),
-  the follow-up the whole body (49 × 49 × 80 cm). No organ is a usable landmark in both scans, so the start point
-  lands outside the follow-up scan and uniGradICON cannot recover. This patient also raises the test mean error to
-  11 mm, which is why the tables report the median.
+- The 2 CNS lesions (one patient) are missed by about 99 cm: the baseline scan shows only the head, so the start point
+  lands outside the follow-up scan. This one patient raises the test mean error to 11 mm, which is why the tables
+  report the median.
 
 # Current model drawbacks
 
 ### Start point far off
 
-- 43 of 182 val lesions (24%) have a start point more than 10 mm away. Their hit is only 53.5% (11.6% land inside another lesion), against 94.2% for the rest. So we could conclude that the closer the start point to the true lesion the less likely we have the false prediction. The further that point the more likely we have a false prediction;
-- Test: 31 of 276 lesions (11%) start more than 10 mm away. Their hit is 41.9%, against 86.9% for the rest.
-- The model still recovers part of them: the start point alone hits only 9.3% (val) and 3.2% (test) of these
-  lesions. But the hit stays far below the rest, so these have to be fixed by a better start point.
+- When the start point is more than 10 mm off, hit drops to 53.5% on val (43 lesions) and 41.9% on test (31 lesions),
+  against 94.2% and 86.9% for the rest.
+- The model still rescues some of them (the start point alone hits only 9.3% and 3.2%), but these need a better start
+  point.
 
 ### Soft tissue / skin is the weakest organ on validation
 
 - Hit 73.0%, CPM@10 70.3%, barely better than the start point (67.6%), and 8.1% land inside another lesion.
 - These lesions have no host organ, so the start point is the least accurate there (median 6.3 mm).
+
+### The click is always the exact lesion centre
+
+- In all experiments the click is the exact centre of the baseline lesion. A real user will often click a few mm off.
+- This was not measured. We expect the hit to drop by about 5-10%.
 
 # Conclusion
 
@@ -166,14 +187,11 @@ share the same scans and are not independent. A gain is real when its interval d
 - **The remaining errors come mostly from the start point.** When the start point is more than 10 mm off, the hit
   drops to 42-54% (against 87-94% for the rest). On test the share within 10 mm stays the same as for the start point
   (CPM@10 gain 0.0, 95% CI -2.8 – 3.4): the model rescues part of the far starts but moves a few near ones away.
-  A better start point is where further work should go.
 - **The model's own failure is picking a neighbouring lesion.** It lands inside a different lesion for 3.3% of test
   lesions, against 0.4% for the start point. A likely cause is the lesion detector: it marks every lesion, not only
   the tracked one.
 - **Lesions not visible at follow-up are out of scope.** They are excluded from the data, and the model always returns
   a point. A deployed tool would also need a way to say "this lesion is gone".
-- **Limits of the evidence.** The validation and test sets have 26 and 29 patients, so the test hit is only known to
-  about ± 7 points. Every result comes from one training seed.
 
 # References
 

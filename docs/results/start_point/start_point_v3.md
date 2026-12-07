@@ -2,10 +2,11 @@
 
 ## Approach
 
-- uniGradICON, a pretrained deformable registration network.
-- Baseline: 192 mm cube centred on the click. Follow-up: 192 mm cube centred on the v1 point (landmarks + host organ, **not** the v2 point). Resampled to 175³ (~1.1 mm), HU window [-1000, 1000].
-- Network + 50 steps of instance optimisation, then the click is moved through the deformation field.
-- Lesions of one scan pair within 40 mm share one registration (speed). ~17 s per lesion on 5 V100s, ~10 h for all lesions.
+- uniGradICON, a pretrained deformable registration network, lines up a 192 mm cube of the baseline scan around the
+  click with a 192 mm cube of the follow-up scan around the v1 point.
+- The cubes are resampled to 175³ (about 1.1 mm), and the network output is refined with 50 optimisation steps per
+  pair. The click is then moved through the resulting deformation.
+- Lesions of one scan pair that are less than 40 mm apart share one registration, to save time.
 
 ## Results vs official registration
 
@@ -36,7 +37,8 @@ Better by > 2 mm for 877 lesions, worse for 153, about the same for 1098.
 
 ## Notes
 
-- Better than the official registration on every measure;
-- Unlike local registration it also fixes part of the big misses;
-- Tried making the second uniGradICON pass centered on the first resulst but results went down, and the whole body registration also drasticly decreased the quality of the start point. LesionLocator also gave no gain;
-- Caveat (not measured yet): with share_mm 40 the cube is centred on the mean of nearby baseline lesions, which uses other lesions' positions. A real one-click run needs share_mm 0.
+- Better than the official registration on every measure and, unlike local registration, it also fixes part of the
+  far misses.
+- A second pass, whole-body registration and LesionLocator gave no gain.
+- Not measured yet: lesions that share a registration get cubes centred on their mean position, which uses the
+  positions of other lesions. A real one-click run needs `share_mm` = 0.

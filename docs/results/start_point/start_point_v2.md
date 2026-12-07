@@ -2,11 +2,11 @@
 
 ## Approach
 
-- Starts from the v1 point (landmarks + host organ shift).
-- Rigid registration (SimpleITK, Mattes mutual information) of an 80 mm baseline box around the lesion to a 128 mm follow-up box around the v1 point, 2 mm sampling.
-- Soft tissue window [-300, 300] HU; lung lesions (host = lung lobe) use a lung window [-1000, 200] HU, because in the soft window the lung is flat air and only vessels/airways show the movement.
-- Lesions + 6 mm are left out of the match (they change between scans); inside an organ only the organ + 10 mm is used.
-- Safety checks: corrections > 25 mm or < 500 usable voxels → keep the v1 point. Single-threaded, so every run gives the same point.
+- Refines the v1 point with a rigid registration: an 80 mm baseline box around the lesion is lined up with a 128 mm
+  follow-up box around the v1 point.
+- Lung lesions use a lung intensity window, so the vessels and airways that show the movement are visible.
+- Lesions are left out of the match, because they change between scans.
+- If the correction is larger than 25 mm, the v1 point is kept.
 
 ## Results vs official registration
 
@@ -32,8 +32,7 @@ Train + val, 2128 lesions, v1 → v2:
 
 ## Notes
 
-- Biggest single improvement of the start point before uniGradICON; every organ gains.
-- It only searches about ± 25 mm, so it cannot fix big v1 misses: lesions > 16 mm off stay > 16 mm off.
-- Good starts get slightly worse (start ≤ 10 mm: 100 → ~95 % within 10 mm).
-- Tried and dropped: acceptance margin growing with correction distance, multi-start (whole-body fit / organ box candidates, lowest MI wins: 80.4 → 80.3 %), lung lobe box.
-- Caveat: the lesion masking uses the true baseline lesion masks, which are not available at use time. Since v3 this only matters for the fallback (0 val lesions).
+- The biggest start point improvement before uniGradICON; every organ gains.
+- It only searches about ± 25 mm, so it cannot fix far misses: lesions more than 16 mm off stay more than 16 mm off.
+- Good start points get slightly worse (about 5 % of those within 10 mm are pushed out).
+- No longer used: replaced by uniGradICON in v3 (see [start point analysis](../../analysis/start_point_analysis.md)).

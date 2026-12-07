@@ -2,8 +2,9 @@
 
 ## Approach
 
-- Detector v3 = v2 aimed at small lesions: crops with a lesion < 10 mm drawn 3× as often, half of their patches placed on the small lesion, extra per-lesion loss (0.5 × (1 − mean probability on the lesion)), best epoch picked by lesion F1 instead of voxel Dice.
-- Flip TTA on the detector map, 3³ read-out. Head as before.
+- Detector v3: v2 trained to focus on small lesions (< 10 mm), with more small-lesion crops, an extra per-lesion loss
+  and the best epoch picked by lesions found instead of voxel Dice.
+- Everything else is the same as v5 (flip averaging, 3 × 3 × 3 read-out, same head).
 
 ## Detector v3
 

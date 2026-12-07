@@ -2,9 +2,9 @@
 
 ## Approach
 
-- Detector v2 = detector v1 trained twice as long (40 epochs). Rest as v4.
-- main-33 adds two cheap changes: detector map averaged over 8 mirrored inputs (flip TTA), and the final point read out from the 3³ cells around the peak instead of 7³.
-- First model with 5-fold patient cross-validation of the head (OOF on 1953 train lesions) as the main decision measure, because one val run cannot see changes < ~6 points.
+- Detector v2: detector v1 trained twice as long (40 epochs).
+- Detector map averaged over flipped scans, and the point read out from a 3 × 3 × 3 window instead of 7 × 7 × 7.
+- From here on, decisions use 5-fold cross-validation, because one val run cannot show changes smaller than ~6 %.
 
 ## Detector v2 (validation)
 
@@ -26,9 +26,8 @@ Validation (182 lesions):
 | **Model v5**              | 2.1       | 83.0           | 81.3  |
 | **Model v5 + flips + 3³** | –         | –              | 83.0  |
 
-
 ## Notes
 
-- v4 → v5 on val: +1.1 hit (CI -2.6..5.9) = noise.
-- 3³ read-out: +1.4 hit on CV for free. Snapping to detector blobs and heatmap × detector map: no gain.
-- Remaining near misses are mostly small lesions the detector does not mark → detector v3.
+- v5 beats v4 by 1.1 % hit on val, but this is within noise (CI -2.6 to 5.9).
+- The 3 × 3 × 3 read-out adds 1.4 % hit for free. Other read-out tweaks gave nothing.
+- Most remaining near misses are small lesions the detector misses, which led to detector v3.

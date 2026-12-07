@@ -2,9 +2,9 @@
 
 **Team**: Erik Lihhats, Zafarzhon Irismetov, Zeeshan Ali, Fidan Ahadova
 
-**Project owner**: Dmytro Fishman, Better Medicine
+**Project owner**: Dmytro Fishman, [Better Medicine](https://bettermedicine.ai)
 
-**Dataset**: https://www.nature.com/articles/s41597-026-07466-y
+**Dataset** [1]: https://www.nature.com/articles/s41597-026-07466-y (data: https://fdat.uni-tuebingen.de/records/75kj1-64747)
 
 **Description**:
 
@@ -19,11 +19,11 @@ Use the public longitudinal CT dataset linked below. Confirm how corresponding l
 The model gets only the two CT scans and one click on the lesion in the baseline scan. It works in two
 stages (full pipeline in [docs/Architecture.md](docs/Architecture.md)):
 
-1. **Start point** - a first guess of where the lesion is in the follow-up, TotalSegmentator organ landmarks give a
-   rough position, and uniGradICON (a pretrained deformable registration network) refines it and gives us geometrical position.
-2. **Heatmap model** - a crop around the click and a crop around the start point go through a frozen nnFoundation
-   encoder. Template matching, a lesion detector and the distance to the start point are combined by a small trained
-   head into a heatmap. Its peak is the predicted lesion centre.
+1. **Start point** - a first guess of where the lesion is in the follow-up, TotalSegmentator [2] organ landmarks give a
+   rough position, and uniGradICON [3] (a pretrained deformable registration network) refines it and gives us geometrical position.
+2. **Heatmap model** - a crop around the click and a crop around the start point go through a frozen nnFoundation [4]
+   encoder (nnU-Net architecture [5]). Template matching [6], a lesion detector and the distance to the start point are
+   combined by a small trained head [7] into a heatmap. Its peak is the predicted lesion centre.
 
 ## Dataset and split
 
@@ -47,7 +47,7 @@ answer the model is scored against.
 
 - **Only unchanged lesions**. Lesions that split, merge, appear or disappear are left out, so lesions not visible at follow-up are excluded
 - **Only clear links**: lesions whose baseline - follow-up link the dataset marks as unclear are left out.
-- **7 patients** that the dataset lists as corrupted ([autoPET IV](https://autopet-iv.grand-challenge.org/dataset/)) are left out.
+- **Filtered patients** that the dataset lists as corrupted ([autoPET IV](https://autopet-iv.grand-challenge.org/dataset/) [16]) are left out.
 - The dataset's own registration point is used only as a comparison baseline, never as a model input.
 
 ## Evaluation
@@ -90,13 +90,13 @@ All errors are measured in millimetres between the predicted point and the true 
 times and the metric is recomputed each time. Patients, not lesions, are resampled because lesions of the same patient
 share the same scans and are not independent. A gain is real when its interval does not include 0.
 
-| Metric                                  | Validation (26 patients) | Test (29 patients)    |
-| --------------------------------------- | ------------------------ | --------------------- |
-| Hit                                     | 84.6% (80.7 – 91.1)      | 81.9% (74.7 – 88.1)   |
-| Hit gain over the start point           | +17.6 (8.5 – 27.7)       | +15.6 (10.6 – 21.1)   |
-| Median error drop (start point → model) | 1.8 mm (0.6 – 2.8)       | 1.2 mm (0.7 – 1.8)    |
-| CPM@5 gain over the start point         | +17.6 (9.4 – 27.5)       | +4.7 (-0.7 – 11.3)    |
-| CPM@10 gain over the start point        | +10.4 (3.7 – 17.4)       | 0.0 (-2.8 – 3.4)      |
+| Metric                                  | Validation (26 patients) | Test (29 patients)  |
+| --------------------------------------- | ------------------------ | ------------------- |
+| Hit                                     | 84.6% (80.7 – 91.1)      | 81.9% (74.7 – 88.1) |
+| Hit gain over the start point           | +17.6 (8.5 – 27.7)       | +15.6 (10.6 – 21.1) |
+| Median error drop (start point → model) | 1.8 mm (0.6 – 2.8)       | 1.2 mm (0.7 – 1.8)  |
+| CPM@5 gain over the start point         | +17.6 (9.4 – 27.5)       | +4.7 (-0.7 – 11.3)  |
+| CPM@10 gain over the start point        | +10.4 (3.7 – 17.4)       | 0.0 (-2.8 – 3.4)    |
 
 - The hit gain is real on both splits: the model puts the point inside the right lesion for about 16-18 more
   lesions in 100 than the start point alone.
@@ -177,18 +177,59 @@ share the same scans and are not independent. A gain is real when its interval d
 
 # References
 
-- Dataset: longitudinal whole-body CT with tracked lesions, Scientific Data -
-  https://www.nature.com/articles/s41597-026-07466-y
-- autoPET IV challenge (dataset page, list of corrupted cases) - https://autopet-iv.grand-challenge.org/dataset/
-- Wasserthal et al., _TotalSegmentator: Robust Segmentation of 104 Anatomic Structures in CT Images_, Radiology:
-  Artificial Intelligence, 2023 - https://github.com/wasserth/TotalSegmentator
-- Tian et al., _uniGradICON: A Foundation Model for Medical Image Registration_, MICCAI 2024 -
-  https://github.com/uncbiag/uniGradICON
-- nnFoundation, pretrained CT encoder - https://arxiv.org/abs/2609.26924
-- Isensee et al., _nnU-Net: a self-configuring method for deep learning-based biomedical image segmentation_, Nature
-  Methods, 2021 - https://github.com/MIC-DKFZ/dynamic-network-architectures (network code)
-- Template matching idea - https://pubmed.ncbi.nlm.nih.gov/35442886/
-- Heatmap head idea - https://arxiv.org/html/2611.01400v1
-- Rokuss et al., _LesionLocator: Zero-Shot Universal Tumor Segmentation and Tracking in 3D Whole-Body Imaging_,
-  CVPR 2025 (compared, not used) - https://github.com/MIC-DKFZ/LesionLocator
-- Claude (Opus 5.5) and ChatGPT (GPT-6.2) we used for assisstance in writing the implementation and brainstorming the model improvement places. All the final decisions and analysis were done by the authors.
+[1] S. Gatidis et al., "A longitudinal whole-body CT dataset with manually annotated tumor lesions," _Scientific
+Data_, vol. 13, Art. no. 1139, 2026. [Online]. Available: https://www.nature.com/articles/s41597-026-07466-y.
+Data: https://fdat.uni-tuebingen.de/records/75kj1-64747
+
+[2] J. Wasserthal et al., "TotalSegmentator: Robust segmentation of 104 anatomic structures in CT images," _Radiology:
+Artificial Intelligence_, vol. 5, no. 5, Art. no. e230024, 2023. Code: https://github.com/wasserth/TotalSegmentator
+
+[3] L. Tian et al., "uniGradICON: A foundation model for medical image registration," in _Proc. Int. Conf. Medical Image
+Computing and Computer-Assisted Intervention (MICCAI)_, 2024, arXiv:2403.05780. Code:
+https://github.com/uncbiag/uniGradICON
+
+[4] C. U. Harsy et al., "nnFoundation: 3D foundation models for radiology," arXiv:2609.26924, 2026.
+
+[5] F. Isensee, P. F. Jaeger, S. A. A. Kohl, J. Petersen, and K. H. Maier-Hein, "nnU-Net: A self-configuring method for
+deep learning-based biomedical image segmentation," _Nature Methods_, vol. 18, no. 2, pp. 203-211, 2021. Code:
+https://github.com/MIC-DKFZ/dynamic-network-architectures
+
+[6] K. Yan et al., "SAM: Self-supervised learning of pixel-wise anatomical embeddings in radiological images,"
+_IEEE Transactions on Medical Imaging_, 2022, doi: 10.1109/TMI.2022.3169003.
+
+[7] G. J. Zhou, K. Song, R. Lin, and H. Zeng, "RadPose: ISAC-based RF 3D human pose estimation," in _Proc. IEEE/CVF
+Winter Conf. Applications of Computer Vision (WACV)_, 2027, arXiv:2611.01400.
+
+[8] M. Rokuss et al., "LesionLocator: Zero-shot universal tumor segmentation and tracking in 3D whole-body imaging," in
+_Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)_, 2025, arXiv:2502.20985. Code:
+https://github.com/MIC-DKFZ/LesionLocator
+
+[9] J. Cai et al., "Deep lesion tracker: Monitoring lesions in 4D longitudinal imaging studies," in _Proc. IEEE/CVF
+Conf. Computer Vision and Pattern Recognition (CVPR)_, 2021, arXiv:2012.04872. Code: https://github.com/JimmyCai91/DLT
+
+[10] Y. Kirchhoff et al., "Exploiting longitudinal context in clinician-verified interactive lesion tracking," in _Proc.
+Int. Conf. Medical Image Computing and Computer-Assisted Intervention (MICCAI)_, 2026, arXiv:2605.23118.
+
+[11] Y. Kirchhoff, M. Rokuss, F. Isensee, and K. H. Maier-Hein, "Promptable longitudinal lesion segmentation in
+whole-body CT," arXiv:2509.00613, 2025.
+
+[12] M. Rokuss et al., "Longitudinal segmentation of MS lesions via temporal difference weighting," in _Proc. MICCAI
+Workshop on Longitudinal Disease Tracking and Modelling (LDTM)_, 2024, arXiv:2409.13416.
+
+[13] F. Isensee et al., "nnU-Net revisited: A call for rigorous validation in 3D medical image segmentation," in _Proc.
+Int. Conf. Medical Image Computing and Computer-Assisted Intervention (MICCAI)_, 2024, arXiv:2404.09556.
+
+[14] Ö. Çiçek, A. Abdulkadir, S. S. Lienkamp, T. Brox, and O. Ronneberger, "3D U-Net: Learning dense volumetric
+segmentation from sparse annotation," in _Proc. Int. Conf. Medical Image Computing and Computer-Assisted Intervention
+(MICCAI)_, 2016, arXiv:1606.06650.
+
+[15] A. Hatamizadeh, V. Nath, Y. Tang, D. Yang, H. Roth, and D. Xu, "Swin UNETR: Swin transformers for semantic
+segmentation of brain tumors in MRI images," arXiv:2201.01266, 2022.
+
+[16] "autoPET IV challenge: Dataset," Grand Challenge. [Online]. Available:
+https://autopet-iv.grand-challenge.org/dataset/. Accessed: Dec. 7, 2026.
+
+# AI assistance
+
+Claude (Opus 5.5) and ChatGPT (GPT-6.2) were used for assistance in writing the implementation, documentation and brainstorming model
+improvements. All final decisions and analysis were made by the authors.

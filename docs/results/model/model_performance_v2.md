@@ -7,10 +7,10 @@
 
 ## Results vs official registration (validation)
 
-| Method                               | Median mm | Within 5 mm % | Within 10 mm % | Within 20 mm % | Hit % |
-| ------------------------------------ | --------- | ------------- | -------------- | -------------- | ----- |
-| Start point v2 alone                 | 6.8       | –             | 68.7           | –              | –     |
-| **Start point v2 + model (main-41)** | 4.7       | 51.1          | 77.5           | 90.1           | 67.6  |
+| Method                     | Median mm | Within 5 mm % | Within 10 mm % | Within 20 mm % | Hit % |
+| -------------------------- | --------- | ------------- | -------------- | -------------- | ----- |
+| Start point v2 alone       | 6.8       | –             | 68.7           | –              | –     |
+| **Start point v2 + model** | 4.7       | 51.1          | 77.5           | 90.1           | 67.6  |
 
 Hit per organ: lymph node 81.1, lung 69.1, liver 42.5.
 

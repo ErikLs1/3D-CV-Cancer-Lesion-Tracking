@@ -4,7 +4,8 @@
 
 - Start point v1.
 - Frozen nnFoundation encoder, template matching, fusion, distance channel and heatmap head.
-- Target: Gaussian (sigma 2 mm) × follow-up lesion mask. Follow-up window randomly shifted ± 16 mm. Scan z-score normalisation.
+- Training target: a Gaussian around the lesion centre (sigma 2 mm), kept only inside the follow-up lesion mask.
+- The follow-up window is randomly shifted by up to ± 16 mm, and each scan is z-score normalised.
 
 ## Results vs official registration (validation)
 
@@ -20,6 +21,6 @@ Hit per organ: lymph node 81.1, soft tissue 78.4, lung 69.1, liver 30.0.
 ## Notes
 
 - First full-data run; beats the official registration on every distance measure.
-- Liver is the weak spot. Training model only on liver showed that adding more data does not solve the problem.
-- Val loss kept falling, hit flat at 62–64.
-- Fine-tuning the encoder and cosine LR were tried on top but no gain was seen.
+- Liver is the weak spot. A model trained only on liver was no better, so more liver data alone does not fix it.
+- Val loss kept falling while hit stayed at 62–64 %, so a lower loss did not mean better points.
+- Fine-tuning the encoder and a cosine learning rate schedule gave no gain.

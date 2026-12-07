@@ -4,7 +4,7 @@
 
 - Same model and training as v2, follow-up crop now centred on the uniGradICON point (start point v3).
 - Full data, best epoch 5 (early stop at 13), picked on validation.
-- This is the baseline the detector versions are compared against (paired comparisons).
+- This is the baseline the detector versions are compared against.
 
 ## Results vs official registration (validation)
 

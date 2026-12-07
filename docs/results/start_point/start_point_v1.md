@@ -2,10 +2,9 @@
 
 ## Approach
 
-- TotalSegmentator organ masks in both scans.
-- Organ centres are the landmarks.
-- A lesion inside an organ (spleen, kidneys, liver, pancreas, adrenals, lung lobes) moves as much as that organ's centre. All other lesions keep the whole-body fit.
-- No CT matching around the lesion yet.
+- TotalSegmentator finds the organs in both scans, and their centres are used as landmarks.
+- A lesion inside an organ (spleen, kidneys, liver, pancreas, adrenals, lung lobes) moves as much as that organ's
+  centre. Other lesions are moved by one transform fitted to all landmarks (whole-body fit).
 
 ## Results vs official registration
 
@@ -28,6 +27,6 @@ Train + val, 2128 lesions (official registration is only listed for the 1953 tra
 
 ## Notes
 
-- Host organ vs whole-body fit only (earlier measurement, older code): within 16 mm 65.9 → 78.6 %, liver median 19.4 → 11.3 mm. The gain is mostly liver.
-- v1 is worse than the official registration close to the lesion (median, within 10 mm) but has fewer large misses (within 16 mm).
-- Soft tissue lesions are the weakest: they have no host organ, so they only get the whole-body fit.
+- Using the host organ instead of only the whole-body fit helps most for liver (median 19.4 → 11.3 mm, earlier code).
+- Compared with the official registration, v1 is less precise close to the lesion but has fewer far misses.
+- Soft tissue lesions are the weakest, because they have no host organ.

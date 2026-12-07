@@ -159,15 +159,20 @@ metric is recomputed each time.
 
 ### Start point far off
 
-- 43 of 182 val lesions (24%) have a start point more than 10 mm away. Their hit is only 53.5% (11.6% land inside another lesion), against 94.2% for the rest. So we could conclude that the closer the start point to the true lesion the less likely we have the false prediction. The further that point the more likely we have a false prediction;
-- Test: 31 of 276 lesions (11%) start more than 10 mm away. Their hit is 41.9%, against 86.9% for the rest.
-- The model still recovers part of them, the start point alone hits only 9.3% (val) and 3.2% (test) of these
-  lesions. But the hit stays far below the rest, so these have to be fixed by a better start point.
+- When the start point is more than 10 mm off, hit drops to 53.5% on val (43 lesions) and 41.9% on test (31 lesions),
+  against 94.2% and 86.9% for the rest.
+- The model still rescues some of them (the start point alone hits only 9.3% and 3.2%), but these need a better start
+  point.
 
 ### Soft tissue / skin is the weakest organ on validation
 
 - Hit 73.0%, CPM@10 70.3%, barely better than the start point (67.6%), and 8.1% land inside another lesion.
 - These lesions have no host organ, so the start point is the least accurate there (median 6.3 mm).
+
+### The click is always the exact lesion centre
+
+- In all experiments the click is the exact centre of the baseline lesion. A real user will often click a few mm off.
+- This was not measured. We expect the hit to drop by about 5-10%.
 
 # Conclusion
 

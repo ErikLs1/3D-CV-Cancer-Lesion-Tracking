@@ -2,9 +2,10 @@
 
 ## Approach
 
-- Lesion detector v1: full nnFoundation U-Net (pretrained encoder + decoder)
-- 5 patient folds → out-of-fold detector maps for the training lesions (so the head learns how good the detector really is), full detector for validation. ~50 min on 5 V100s in parallel.
-- The detector map is one extra input channel of the heatmap head. Rest as v3.
+- Lesion detector v1: the full nnFoundation U-Net (pretrained encoder and decoder) trained to mark lesions.
+- For each training lesion, the detector map comes from a detector that never saw that patient (5 patient folds), so
+  the head learns how reliable the detector is on new scans.
+- The detector map is one extra input channel of the heatmap head. Everything else is the same as v3.
 
 ## Detector v1
 
@@ -26,7 +27,8 @@ Hit per organ (v3 → v4): liver 42.5 → 70.0, lymph node 89.2 → 97.3, others
 
 ## Notes
 
-- Biggest model-side gain so far, mostly liver.
-- Start ≤ 10 mm: hit ~85 → 92.8. Start > 10 mm: 23.3 → 39.5.
-- Lung unchanged: detector lung recall only 67 %.
-- Wrong lesion (point inside another lesion): 4.9 %.
+- Biggest gain of the model so far: hit 70.3 → 80.2 %, mostly from liver (42.5 → 70.0 %).
+- It helps both close and far start points: hit about 85 → 92.8 % for start points within 10 mm, 23.3 → 39.5 % for
+  the rest.
+- Lung did not improve, because the detector marks only 67 % of lung lesions.
+- In 4.9 % of lesions the point lands inside a different lesion.

@@ -85,6 +85,9 @@ All errors are measured in millimetres between the predicted point and the true 
 | Hit                   | the predicted point lies inside the follow-up mask of the right lesion                             |
 | Inside another lesion | the predicted point lies inside the mask of a different lesion (the model picked the wrong lesion) |
 
+- Validation and test lesions get only what a user would give: the two scans and one click. Each lesion gets its own
+  registration, so no other lesion is used.
+
 # Final model performance
 
 ## Crops
@@ -92,21 +95,21 @@ All errors are measured in millimetres between the predicted point and the true 
 | Lesions true center                   | Our start point (train) | Official registration (train) | Our start point (val) | Official registration (val) | Our start point (test) | Official registration (test) |
 | ------------------------------------- | ----------------------- | ----------------------------- | --------------------- | --------------------------- | ---------------------- | ---------------------------- |
 | Lesions                               | 1953                    | 1953                          | 182                   | 182                         | 276                    | 276                          |
-| Median distance                       | 2.2 mm                  | 4.2 mm                        | 3.7 mm                | 8.7 mm                      | 2.5 mm                 | 4.5 mm                       |
-| within 10 mm                          | 89.7%                   | 73.7%                         | 76.4%                 | 51.1%                       | 88.8%                  | 77.2%                        |
-| within 16 mm (largest training shift) | 94.7%                   | 84.1%                         | 86.8%                 | 63.2%                       | 93.8%                  | 88.0%                        |
+| Median distance                       | 2.2 mm                  | 4.2 mm                        | 3.5 mm                | 8.7 mm                      | 2.4 mm                 | 4.5 mm                       |
+| within 10 mm                          | 89.7%                   | 73.7%                         | 75.8%                 | 51.1%                       | 87.3%                  | 77.2%                        |
+| within 16 mm (largest training shift) | 94.7%                   | 84.1%                         | –                     | 63.2%                       | –                      | 88.0%                        |
 | inside the 96 mm window               | 99.9%                   | 97.6%                         | 99.5%                 | 95.6%                       | 99.3%                  | 99.3%                        |
 
 ## Model Results
 
 | Metric                  | Val: start point | Val: model | Test: start point | Test: model |
 | ----------------------- | ---------------- | ---------- | ----------------- | ----------- |
-| Median error            | 3.7 mm           | **1.8 mm** | 2.5 mm            | **1.3 mm**  |
-| Within 5 mm (CPM@5)     | 59.9%            | **77.5%**  | 75.0%             | **79.7%**   |
-| Within 10 mm (CPM@10)   | 76.4%            | **86.8%**  | 88.8%             | 88.8%       |
-| Within 20 mm (CPM@20)   | 91.2%            | **92.9%**  | 96.0%             | 95.7%       |
-| Hit (inside the lesion) | 67.0%            | **84.6%**  | 66.3%             | **81.9%**   |
-| Inside another lesion   | 2.2%             | 3.8%       | 0.4%              | 3.3%        |
+| Median error            | 3.5 mm           | **1.9 mm** | 2.4 mm            | **1.3 mm**  |
+| Within 5 mm (CPM@5)     | 59.9%            | **77.5%**  | 73.6%             | **80.1%**   |
+| Within 10 mm (CPM@10)   | 75.8%            | **86.3%**  | 87.3%             | 88.4%       |
+| Within 20 mm (CPM@20)   | 91.8%            | 92.3%      | 96.0%             | 95.7%       |
+| Hit (inside the lesion) | 68.1%            | **84.6%**  | 67.8%             | **81.9%**   |
+| Inside another lesion   | 2.2%             | 4.4%       | 0.4%              | 4.0%        |
 
 ### Confidence intervals
 
@@ -115,23 +118,22 @@ metric is recomputed each time.
 
 | Metric                                  | Validation (26 patients) | Test (29 patients)  |
 | --------------------------------------- | ------------------------ | ------------------- |
-| Hit                                     | 84.6% (80.7 – 91.1)      | 81.9% (74.7 – 88.1) |
-| Hit gain over the start point           | +17.6 (8.5 – 27.7)       | +15.6 (10.6 – 21.1) |
-| Median error drop (start point → model) | 1.8 mm (0.6 – 2.8)       | 1.2 mm (0.7 – 1.8)  |
-| CPM@5 gain over the start point         | +17.6 (9.4 – 27.5)       | +4.7 (-0.7 – 11.3)  |
-| CPM@10 gain over the start point        | +10.4 (3.7 – 17.4)       | 0.0 (-2.8 – 3.4)    |
+| Hit                                     | 84.6% (80.7 – 91.1)      | 81.9% (74.6 – 88.2) |
+| Hit gain over the start point           | +16.5 (8.0 – 27.2)       | +14.1 (8.2 – 20.5)  |
+| Median error drop (start point → model) | 1.6 mm (0.6 – 2.9)       | 1.2 mm (0.7 – 1.8)  |
+| CPM@5 gain over the start point         | +17.6 (8.8 – 28.8)       | +6.5 (1.0 – 13.5)   |
+| CPM@10 gain over the start point        | +10.4 (4.1 – 17.3)       | +1.1 (-3.0 – 5.8)   |
 
 - The model clearly beats the start point. More hits and a lower median error on both splits.
-- On test the share within 5 and 10 mm barely changes, because the test start point is already good. The model fixes some far start points but moves a few good ones away.
 
 ### By organ (validation)
 
 | Organ              | Lesions | Hits | Hit % | Median error | CPM@5 | CPM@10 | Start point CPM@10 |
 | ------------------ | ------- | ---- | ----- | ------------ | ----- | ------ | ------------------ |
 | Lung               | 55      | 49   | 89.1  | 0.8 mm       | 90.9  | 90.9   | 76.4               |
-| Liver              | 40      | 31   | 77.5  | 2.4 mm       | 82.5  | 92.5   | 67.5               |
-| Lymph node         | 37      | 35   | 94.6  | 1.5 mm       | 78.4  | 89.2   | 91.9               |
-| Soft tissue / Skin | 37      | 27   | 73.0  | 4.5 mm       | 51.4  | 70.3   | 67.6               |
+| Liver              | 40      | 31   | 77.5  | 2.5 mm       | 80.0  | 90.0   | 65.0               |
+| Lymph node         | 37      | 35   | 94.6  | 1.5 mm       | 75.7  | 89.2   | 91.9               |
+| Soft tissue / Skin | 37      | 27   | 73.0  | 4.5 mm       | 54.1  | 70.3   | 67.6               |
 | Others             | 7       | 6    | 85.7  | 3.4 mm       | 71.4  | 100    | 71.4               |
 | Skeleton           | 5       | 5    | 100   | 2.1 mm       | 80.0  | 80.0   | 100                |
 | Unclear            | 1       | 1    | 100   | 1.4 mm       | 100   | 100    | 100                |
@@ -140,54 +142,85 @@ metric is recomputed each time.
 
 | Organ              | Lesions | Hits | Hit % | Median error | CPM@5 | CPM@10 | Start point CPM@10 |
 | ------------------ | ------- | ---- | ----- | ------------ | ----- | ------ | ------------------ |
-| Lung               | 103     | 93   | 90.3  | 0.8 mm       | 92.2  | 95.1   | 90.3               |
-| Lymph node         | 64      | 56   | 87.5  | 1.7 mm       | 79.7  | 90.6   | 95.3               |
-| Soft tissue / Skin | 40      | 33   | 82.5  | 1.1 mm       | 85.0  | 92.5   | 90.0               |
-| Liver              | 24      | 20   | 83.3  | 2.4 mm       | 70.8  | 91.7   | 95.8               |
-| Others             | 24      | 12   | 50.0  | 6.0 mm       | 41.7  | 58.3   | 58.3               |
-| Spleen             | 8       | 5    | 62.5  | 2.0 mm       | 75.0  | 87.5   | 100                |
+| Lung               | 103     | 94   | 91.3  | 0.9 mm       | 93.2  | 95.1   | 90.3               |
+| Lymph node         | 64      | 55   | 85.9  | 1.9 mm       | 79.7  | 89.1   | 92.2               |
+| Soft tissue / Skin | 40      | 33   | 82.5  | 0.9 mm       | 82.5  | 90.0   | 87.5               |
+| Liver              | 24      | 20   | 83.3  | 2.4 mm       | 75.0  | 91.7   | 95.8               |
+| Others             | 24      | 13   | 54.2  | 6.3 mm       | 45.8  | 58.3   | 54.2               |
+| Spleen             | 8       | 4    | 50.0  | 2.5 mm       | 75.0  | 87.5   | 100                |
 | Skeleton           | 5       | 4    | 80.0  | 2.5 mm       | 80.0  | 80.0   | 80.0               |
-| Unclear            | 5       | 2    | 40.0  | 4.7 mm       | 60.0  | 80.0   | 100                |
+| Unclear            | 5       | 2    | 40.0  | 5.0 mm       | 40.0  | 100    | 100                |
 | CNS                | 2       | 0    | 0     | 992 mm       | 0     | 0      | 0                  |
-| Adrenals           | 1       | 1    | 100   | 5.3 mm       | 0     | 100    | 100                |
+| Adrenals           | 1       | 1    | 100   | 8.2 mm       | 0     | 100    | 100                |
 
 - The 2 CNS lesions (one patient) are missed by about 99 cm: the baseline scan shows only the head, so the start point
   lands outside the follow-up scan. This one patient raises the test mean error to 11 mm, which is why the tables
   report the median.
 
+## Off-centre clicks
+
+A real user does not click the exact lesion centre. Validation and test were run again with the click moved to a random
+voxel of the baseline lesion mask:
+
+- **Centre** - the exact lesion centre.
+- **Inner** - a random voxel of the inner part of the lesion. Here we assume the user aims at the middle (optimistic).
+- **Random** - a random voxel anywhere in the lesion. We assume that user clicks at random position in the lesion (pessimistic).
+
+The model was trained only with centre clicks.
+
+| Metric                           | Val: centre  | Val: inner   | Val: random  | Test: centre | Test: inner  | Test: random |
+| -------------------------------- | ------------ | ------------ | ------------ | ------------ | ------------ | ------------ |
+| Median click offset from centre  | 0            | 3.2 mm       | 4.8 mm       | 0            | 2.4 mm       | 3.0 mm       |
+| Start point hit                  | 68.1%        | 58.2%        | 48.4%        | 67.8%        | 55.1%        | 51.8%        |
+| **Model hit**                    | **84.6%**    | **84.1%**    | **82.4%**    | **81.9%**    | **78.6%**    | **76.1%**    |
+| Model hit, 95% CI                | 80.7 – 91.1  | 79.8 – 90.8  | 76.6 – 90.5  | 74.6 – 88.2  | 70.9 – 85.9  | 67.5 – 84.1  |
+| Hit gain over the start point    | +16.5        | +25.8        | +34.1        | +14.1        | +23.6        | +24.3        |
+| Start point → model median error | 3.5 → 1.9 mm | 6.0 → 3.1 mm | 8.0 → 3.9 mm | 2.4 → 1.3 mm | 3.9 → 1.8 mm | 4.6 → 2.1 mm |
+| Inside another lesion            | 4.4%         | 3.8%         | 3.8%         | 4.0%         | 4.7%         | 4.0%         |
+
+- **The hit drops by 0.5 – 6 points.** Test with random clicks is the worst case: 81.9% → 76.1%.
+- **The start point suffers far more.** It carries the click error straight into the follow-up.
+  The model corrects most of it, so its gain over the start point grows from about +15 to +24 – 34.
+- **Test drops more than validation.** 69% of test lesions are smaller than 10 mm (validation: 43%), mostly lung
+  nodules and lymph nodes. In a small lesion a 3 mm offset is already near the edge, and a hit has to land inside a
+  small mask. Lymph nodes lose the most (test hit 85.9% → 75.0%). The rest of the gap between the splits is within
+  noise. So smaller hitrate on the test set can be explained with bigger amount of the smaller lesions.
+
 # Current model drawbacks
 
 ### Start point far off
 
-- When the start point is more than 10 mm off, hit drops to 53.5% on val (43 lesions) and 41.9% on test (31 lesions),
-  against 94.2% and 86.9% for the rest.
-- The model still rescues some of them (the start point alone hits only 9.3% and 3.2%), but these need a better start
+- When the start point is more than 10 mm off, hit drops to 52.3% on val (44 lesions) and 42.9% on test (35 lesions),
+  against 94.9% and 87.6% for the rest.
+- The model still rescues some of them (the start point alone hits only 9.1% and 2.9%), but these need a better start
   point.
 
 ### Soft tissue / skin is the weakest organ on validation
 
-- Hit 73.0%, CPM@10 70.3%, barely better than the start point (67.6%), and 8.1% land inside another lesion.
-- These lesions have no host organ, so the start point is the least accurate there (median 6.3 mm).
+- Hit 73.0%, CPM@10 70.3%, barely better than the start point (67.6%), and 10.8% land inside another lesion.
+- These lesions have no host organ, so the start point is the least accurate there (median 6.5 mm).
 
-### The click is always the exact lesion centre
+### Trained only with centre clicks
 
-- In all experiments the click is the exact centre of the baseline lesion. A real user will often click a few mm off.
-- This was not measured. We expect the hit to drop by about 5-10%.
+- With off-centre clicks the test hit drops from 81.9% to 78.6% (inner) and 76.1% (random). This can be explain with unequal split of smal lesions therefore if we even out the dataset then the results will be more similar to the validation.
+- Training with random clicks would likely close part of this gap.
 
 # Conclusion
 
 - **The start point alone already beats the official registration.** Landmarks plus uniGradICON bring the start point
-  to a median of 2.5 mm on test (official registration: 4.5 mm), with 88.8% of lesions within 10 mm (77.2%).
-- **The model puts the point inside the lesion far more often than the start point.** Test hit goes from 66.3% to
-  81.9% (gain +15.6, 95% CI 10.6 – 21.1), validation from 67.0% to 84.6%. It also halves the median error (val
-  3.7 → 1.8 mm, test 2.5 → 1.3 mm; the test drop of 1.2 mm has a 95% CI of 0.7 – 1.8 mm).
+  to a median of 2.4 mm on test (official registration: 4.5 mm), with 87.3% of lesions within 10 mm (77.2%).
+- **The model puts the point inside the lesion far more often than the start point.** Test hit goes from 67.8% to
+  81.9% (gain +14.1, 95% CI 8.2 – 20.5), validation from 68.1% to 84.6%. It also nearly halves the median error (val
+  3.5 → 1.9 mm, test 2.4 → 1.3 mm; the test drop of 1.2 mm has a 95% CI of 0.7 – 1.8 mm).
+- **It holds up with real clicks.** With clicks off the lesion centre the test hit is 76.1 – 78.6%, and the gain over
+  the start point grows to about +24, because the model corrects most of the click error.
 - **The lesion detector matters most.** Removing it costs 14.3 hit points on validation. The mask-weighted target
   (+3.3) and the distance channel also help. Template matching and the random crop shift add a
   little.
 - **The remaining errors come mostly from the start point.** When the start point is more than 10 mm off, the hit
-  drops to 42-54% (against 87-94% for the rest). On test the share within 10 mm stays the same as for the start point
-  (CPM@10 gain 0.0, 95% CI -2.8 – 3.4): the model rescues part of the far starts but moves a few near ones away.
-- **The model's own failure is picking a neighbouring lesion.** It lands inside a different lesion for 3.3% of test
+  drops to 43-52% (against 88-95% for the rest). On test the share within 10 mm stays about the same as for the start
+  point (CPM@10 gain +1.1, 95% CI -3.0 – 5.8): the model rescues part of the far starts but moves a few near ones away.
+- **The model's own failure is picking a neighbouring lesion.** It lands inside a different lesion for 4.0% of test
   lesions, against 0.4% for the start point. A likely cause is the lesion detector: it marks every lesion, not only
   the tracked one.
 - **Lesions not visible at follow-up are out of scope.** They are excluded from the data, and the model always returns

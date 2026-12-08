@@ -99,8 +99,8 @@ def share_groups(rows, share_mm):
 
 def unigradicon_cache_file(cache_dir, settings):
     """
-        Path of the results file. Its name is a hash of the settings without share_mm (it only
-        changes batching) and the weights path (differs per machine).
+        Path of the results file. Its name is a hash of the settings without share_mm and the weights path
+        (differs per machine), so a different share_mm needs a different cache_dir.
     """
     key_settings = {k: v for k, v in settings.items() if k not in ("share_mm", "weights")}
     key = hashlib.sha1(json.dumps(key_settings, sort_keys=True, default=str).encode()).hexdigest()[:8]

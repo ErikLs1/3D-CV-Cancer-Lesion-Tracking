@@ -44,7 +44,7 @@ LANDMARK_REGISTRATION = {
     "edge_voxels": 2,              # at least this far from the scan border
     "max_volume_change": 0.4,      # volume changes at most 40 % between the scans
 
-    # Fit of all landmarks (lesions outside a host organ)
+    # Fit of all landmarks
     "outlier_mm": 15,              # landmarks missing the fit by more than this are dropped
     "local_sigma_mm": 80,          # landmarks near the lesion count more
     "min_landmarks": 8,            # fewer -> fit only a shift, not shift + rotation + scaling
@@ -68,10 +68,10 @@ DEFORMABLE_REGISTRATION = {
     "ct_window": [-1000, 1000],     # HU scaled to 0..1 (the window uniGradICON was trained with)
     "io_iterations": 50,            # instance optimisation steps (~80 s per registration on a V100)
     "io_lr": 2e-5,
-    "share_mm": 40,                 # lesions of one scan pair this close share one registration (0 = never)
+    "share_mm": 40,                 # training lesions this close share one registration (val and test: EVAL_INPUTS)
     "weights": PROJECT / "unigradicon" / "Step_2_final.trch",   # downloaded on first use
 }
-# Kept out of the dict above: every key in it is part of the uniGradICON cache name
+
 UNIGRADICON_WEIGHTS_URL = ("https://github.com/uncbiag/uniGradICON/releases/download/unigradicon_weights/"
                            "Step_2_final.trch")
 
@@ -95,17 +95,24 @@ LESION_DETECTOR = {
     "select": "lesion_f1",          # best epoch by lesion F1 on the held-out patients
 }
 
+# Val and test inputs, as a user gives them: two CT scans and one click
+EVAL_INPUTS = {
+    "share_mm": 0,                  # one registration per lesion
+    "click": "centre",              # "centre", "inner" or "random"
+    "click_seed": 0,
+}
+
 # Cache folders
 START_SETTINGS = {**LANDMARK_REGISTRATION, "totalseg": "1.5mm"}
 CROP_SETTINGS = {**START_SETTINGS, "unigradicon": {
     k: DEFORMABLE_REGISTRATION[k] for k in ("roi_mm", "ct_window", "io_iterations", "io_lr")}}
+EVAL_START_SETTINGS = {**START_SETTINGS, "use_time": EVAL_INPUTS}
+EVAL_CROP_SETTINGS = {**CROP_SETTINGS, "use_time": EVAL_INPUTS}
 
-# The final model's cache folders were made before local registration was removed (2026-11-30), so they have older
-# names. Their content is what the current settings make, so the current names point to them. Only needed to reuse
-# our existing caches; a run from scratch works without it.
+# Our training caches have older names; not needed in a fresh run
 RENAMED_CACHE_FOLDERS = {
-    "24afc0f7e5": "2a3829c310",     # START_SETTINGS: landmark start points + uniGradICON results
-    "3980d755b4": "e0ea922d94",     # CROP_SETTINGS: crops (+ the detector folders)
+    "24afc0f7e5": "2a3829c310",     # start points
+    "3980d755b4": "e0ea922d94",     # crops
 }
 
 # Patients left out because the dataset lists them as corrupted (https://autopet-iv.grand-challenge.org/dataset/)

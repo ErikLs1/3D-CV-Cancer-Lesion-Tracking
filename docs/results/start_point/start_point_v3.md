@@ -6,7 +6,9 @@
   click with a 192 mm cube of the follow-up scan around the v1 point.
 - The cubes are resampled to 175³ (about 1.1 mm), and the network output is refined with 50 optimisation steps per
   pair. The click is then moved through the resulting deformation.
-- Lesions of one scan pair that are less than 40 mm apart share one registration, to save time.
+- During development, lesions of one scan pair that were less than 40 mm apart shared one registration, to save time.
+  The cube was then centred on their mean position, so it used the positions of other lesions. The final run gives
+  every validation and test lesion its own registration (training still shares).
 
 ## Results vs official registration
 
@@ -40,5 +42,5 @@ Better by > 2 mm for 877 lesions, worse for 153, about the same for 1098.
 - Better than the official registration on every measure and, unlike local registration, it also fixes part of the
   far misses.
 - A second pass, whole-body registration and LesionLocator gave no gain.
-- Not measured yet: lesions that share a registration get cubes centred on their mean position, which uses the
-  positions of other lesions. A real one-click run needs `share_mm` = 0.
+- The tables above use shared registrations. With one registration per lesion the result is almost the same:
+  validation median 3.5 mm, 75.8% within 10 mm, 91.8% within 20 mm; test median 2.4 mm, 87.3% within 10 mm.

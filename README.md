@@ -12,29 +12,27 @@ Given two CT scans of the same patient and the known location of a lesion in the
 
 Use the public longitudinal CT dataset linked below. Confirm how corresponding lesions across scans are identified, compare with a simple localisation baseline, and evaluate on held-out patients. Agree how to handle lesions that are not visible at follow-up.
 
-# File structure
+## Table of Contents
 
-```
-main.ipynb                     the whole pipeline
-lesion_tracking/
-├── configuration.py           settings of the final model
-├── crop_keys.py               names of the arrays in the cached crops
-├── helpers.py                 reading scans, error metrics, parallelisation
-├── preprocessing/             dataset and split, segmentator, start point,
-│                              normalisation, crops
-├── model/                     encoder, template matching, fusion, heatmap head
-├── training/                  lesion detector, training, evaluation and statistics
-└── analysis/                  learning curves and example lesion plots
-docs/
-├── Architecture.md            full pipeline, step by step
-├── analysis/
-│   ├── start_point_analysis.md   analysis of start point approach selection
-│   ├── model_analysis.md         what each part of the model adds
-│   └── tried_approaches.md       other start point and model options that were researched
-└── results/
-    ├── start_point/           results of each start point version
-    └── model/                 results of each model version
-```
+- [Introduction](#introduction)
+  - [Approach in short](#approach-in-short)
+  - [Dataset and split](#dataset-and-split)
+  - [Which lesions are used](#which-lesions-are-used)
+  - [Evaluation](#evaluation)
+- [Final model performance](#final-model-performance)
+  - [Crops](#crops)
+  - [Model Results](#model-results)
+    - [Confidence intervals](#confidence-intervals)
+    - [By organ (validation)](#by-organ-validation)
+    - [By organ (test)](#by-organ-test)
+  - [Off-centre clicks](#off-centre-clicks)
+- [Current model drawbacks](#current-model-drawbacks)
+  - [Start point far off](#start-point-far-off)
+  - [Soft tissue / skin is the weakest organ on validation](#soft-tissue--skin-is-the-weakest-organ-on-validation)
+  - [Trained only with centre clicks](#trained-only-with-centre-clicks)
+- [Conclusion](#conclusion)
+- [References](#references)
+- [AI assistance](#ai-assistance)
 
 # Introduction
 
